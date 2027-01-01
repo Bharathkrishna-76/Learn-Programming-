@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -106,7 +108,7 @@ fun SubjectCard(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
-            .height(166.dp)
+            .heightIn(min = 152.dp)
             .testTag("subject_card_${subject.slug}"),
         shape = RoundedCornerShape(24.dp),
         shadowElevation = 4.dp,
@@ -114,7 +116,8 @@ fun SubjectCard(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
+                .heightIn(min = 152.dp)
                 .background(
                     brush = Brush.linearGradient(
                         colors = listOf(visual.start, visual.end),
@@ -143,18 +146,19 @@ fun SubjectCard(
 
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 152.dp)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.22f)),
                         contentAlignment = Alignment.Center,
@@ -163,9 +167,11 @@ fun SubjectCard(
                             imageVector = icon,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
+
+                    Spacer(Modifier.weight(1f))
 
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -176,10 +182,14 @@ fun SubjectCard(
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
                     }
                 }
+
+                Spacer(Modifier.height(14.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -194,7 +204,7 @@ fun SubjectCard(
                             text = subject.description,
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.86f),
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -262,7 +272,7 @@ fun DocumentListItem(
                         text = document.title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -285,6 +295,7 @@ fun DocumentListItem(
                                 Text(
                                     text = "Draft",
                                     style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }
@@ -413,7 +424,7 @@ fun CampusEmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 28.dp, vertical = 32.dp),
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -424,7 +435,9 @@ fun CampusEmptyState(
             error = previewPainter,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .fillMaxWidth(0.68f)
+                .widthIn(max = 220.dp)
+                .heightIn(max = 165.dp)
+                .fillMaxWidth(0.64f)
                 .aspectRatio(4f / 3f)
                 .clip(RoundedCornerShape(20.dp)),
         )
@@ -432,11 +445,13 @@ fun CampusEmptyState(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (action != null) {
             Spacer(Modifier.height(4.dp))

@@ -4,15 +4,20 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -48,6 +53,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StudyDocument
 import com.example.data.StudySubject
@@ -86,18 +92,20 @@ fun SubjectDocumentsScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter,
     ) {
+        val compactHeight = maxHeight < 480.dp
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 760.dp),
         ) {
-            // Vibrant Subject Header Banner
+            // Vibrant Subject Header Banner (only Top + Horizontal insets so bottom bar space isn't added to header)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -108,8 +116,10 @@ fun SubjectDocumentsScreen(
                             end = Offset(900f, 400f),
                         )
                     )
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(bottom = 20.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(bottom = if (compactHeight) 10.dp else 18.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -124,7 +134,7 @@ fun SubjectDocumentsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactHeight) 6.dp else 12.dp),
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -149,6 +159,7 @@ fun SubjectDocumentsScreen(
                                 text = if (documents.size == 1) "1 material" else "${documents.size} materials",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             )
                         }
@@ -161,7 +172,7 @@ fun SubjectDocumentsScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(if (compactHeight) 42.dp else 54.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = 0.22f)),
                             contentAlignment = Alignment.Center,
@@ -170,20 +181,28 @@ fun SubjectDocumentsScreen(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(if (compactHeight) 24.dp else 30.dp),
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = subject.name,
-                                style = MaterialTheme.typography.headlineLarge,
+                                style = if (compactHeight) {
+                                    MaterialTheme.typography.headlineMedium
+                                } else {
+                                    MaterialTheme.typography.headlineLarge
+                                },
                                 color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            if (subject.description.isNotBlank()) {
+                            if (subject.description.isNotBlank() && !compactHeight) {
                                 Text(
                                     text = subject.description,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
@@ -194,7 +213,11 @@ fun SubjectDocumentsScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .weight(1f),
+                    .weight(1f)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
+                    .imePadding(),
                 contentPadding = PaddingValues(
                     start = 16.dp,
                     end = 16.dp,
@@ -207,7 +230,13 @@ fun SubjectDocumentsScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search in ${subject.name}…") },
+                        placeholder = {
+                            Text(
+                                text = "Search in ${subject.name}…",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Search,
@@ -256,9 +285,15 @@ fun SubjectDocumentsScreen(
                                 {
                                     Button(
                                         onClick = { onUploadToSubject(subject) },
-                                        modifier = Modifier.testTag("empty_subject_upload_button"),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("empty_subject_upload_button"),
                                     ) {
-                                        Text("Upload to ${subject.name}")
+                                        Text(
+                                            text = "Upload to ${subject.name}",
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                     }
                                 }
                             } else if (searchQuery.isNotBlank()) {
@@ -298,11 +333,13 @@ fun SubjectDocumentsScreen(
                         contentDescription = "Upload to subject",
                     )
                 },
-                text = { Text("Upload") },
+                text = { Text("Upload", maxLines = 1) },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(16.dp)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
                     .testTag("subject_upload_fab"),
             )
         }

@@ -77,6 +77,9 @@ jobs:
               echo "::warning::GOOGLE_SERVICES_JSON secret was not valid JSON; keeping repository app/google-services.json."
             fi
           fi
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing in this repo. Add GOOGLE_SERVICES_JSON in GitHub Secrets for Firebase Auth & Firestore to work in the APK."
+          fi
 
       - name: Restore optional release keystore from secrets
         id: signing

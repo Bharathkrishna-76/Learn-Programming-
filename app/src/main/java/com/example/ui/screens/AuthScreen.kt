@@ -4,7 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -69,6 +73,7 @@ import com.example.ui.theme.IvoryCanvas
 import com.example.ui.theme.OnCobaltContainer
 import com.example.ui.theme.OnCoralContainer
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
@@ -103,7 +108,7 @@ fun AuthScreen(
         null
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -112,14 +117,18 @@ fun AuthScreen(
                 )
             )
             .windowInsetsPadding(WindowInsets.safeDrawing),
-        contentAlignment = Alignment.Center,
+        contentAlignment = Alignment.TopCenter,
     ) {
+        val compactHeight = maxHeight < 520.dp
+        val availableHeight = maxHeight
+
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .fillMaxWidth()
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .heightIn(min = availableHeight)
+                .padding(horizontal = 20.dp, vertical = if (compactHeight) 12.dp else 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -127,7 +136,7 @@ fun AuthScreen(
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 4.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -150,12 +159,12 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(if (compactHeight) 12.dp else 20.dp))
 
             // Hero Artwork + Pitch
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactHeight) 10.dp else 16.dp),
             ) {
                 AsyncImage(
                     model = R.drawable.img_campus_hero,
@@ -164,14 +173,20 @@ fun AuthScreen(
                     error = previewPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
+                        .widthIn(max = if (compactHeight) 280.dp else 440.dp)
+                        .heightIn(max = if (compactHeight) 140.dp else 230.dp)
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(28.dp)),
+                        .clip(RoundedCornerShape(24.dp)),
                 )
 
                 Text(
                     text = "Every subject.\nOne vibrant study hub.",
-                    style = MaterialTheme.typography.displayMedium,
+                    style = if (compactHeight) {
+                        MaterialTheme.typography.headlineLarge
+                    } else {
+                        MaterialTheme.typography.displayMedium
+                    },
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                 )
@@ -183,9 +198,10 @@ fun AuthScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FeatureHighlightPill(
                         icon = Icons.Rounded.GridView,
@@ -202,7 +218,7 @@ fun AuthScreen(
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(if (compactHeight) 16.dp else 28.dp))
 
             // Sign-In Action Area
             Column(
@@ -258,7 +274,7 @@ fun AuthScreen(
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .heightIn(min = 56.dp)
                         .testTag("google_sign_in_button"),
                 ) {
                     if (isSigningIn || isCheckingAuto) {

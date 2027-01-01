@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -33,8 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.StudySubject
@@ -59,8 +62,14 @@ fun SubjectsHomeScreen(
 ) {
     val firstName = displayName.trim().substringBefore(" ").ifBlank { "there" }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val fontScale = LocalDensity.current.fontScale
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
         val columns = when {
+            maxWidth < 300.dp || (maxWidth < 360.dp && fontScale >= 1.6f) -> 1
             maxWidth >= 840.dp -> 4
             maxWidth >= 600.dp -> 3
             else -> 2
@@ -70,6 +79,7 @@ fun SubjectsHomeScreen(
             columns = GridCells.Fixed(columns),
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 1080.dp)
                 .testTag("subjects_grid"),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -84,7 +94,7 @@ fun SubjectsHomeScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -92,11 +102,15 @@ fun SubjectsHomeScreen(
                                 text = "Hey, $firstName",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "Pick a subject",
                                 style = MaterialTheme.typography.displayMedium,
                                 color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         RoleBadge(isAdmin = isAdmin)
@@ -109,6 +123,8 @@ fun SubjectsHomeScreen(
                             Text(
                                 text = stringResource(R.string.search_hint),
                                 style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         },
                         leadingIcon = {
@@ -223,6 +239,7 @@ fun SubjectsHomeScreen(
                     Text(
                         text = stringResource(R.string.upload_material),
                         style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
                     )
                 },
                 modifier = Modifier
