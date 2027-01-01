@@ -1,0 +1,207 @@
+{
+  "entities": {
+    "StudySubject": {
+      "title": "StudySubject",
+      "description": "A vibrant subject card category displayed on the home grid.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display title of the subject (1-60 chars), e.g., Python or Java."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Lowercase URL-safe slug matching document ID pattern."
+        },
+        "colorKey": {
+          "type": "string",
+          "enum": ["teal", "coral", "amber", "sky", "violet", "magenta", "emerald", "cobalt", "indigo", "rose"],
+          "description": "Palette color token for the subject card surface."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional short subtitle for the subject (max 200 chars)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "description": "Visibility state; students can read only published subjects."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display order index (0-1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["name", "slug", "colorKey", "visibility", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "StudyDocument": {
+      "title": "StudyDocument",
+      "description": "A study document stored in the admin's Google Drive and published to the shared student catalog.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Document title shown to students (1-140 chars)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional description or summary (max 1000 chars)."
+        },
+        "subjectId": {
+          "type": "string",
+          "description": "Document ID of the associated StudySubject card."
+        },
+        "subjectName": {
+          "type": "string",
+          "description": "Denormalized display name of the subject."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original uploaded file name."
+        },
+        "fileExtension": {
+          "type": "string",
+          "description": "Lowercase extension automatically extracted from the file."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type captured automatically during upload."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes (0 to 50MB)."
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file ID."
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Optional Google Drive parent folder ID."
+        },
+        "driveDownloadUrl": {
+          "type": "string",
+          "description": "Direct Google Drive content download URL."
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "description": "Google Drive web view URL for sharing/external open."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "description": "Controls student visibility."
+        },
+        "uploaderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the uploading admin."
+        },
+        "uploaderName": {
+          "type": "string",
+          "description": "Display name of the uploading admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "title",
+        "subjectId",
+        "subjectName",
+        "fileName",
+        "fileExtension",
+        "mimeType",
+        "sizeBytes",
+        "driveFileId",
+        "driveDownloadUrl",
+        "driveWebViewLink",
+        "visibility",
+        "uploaderUid",
+        "uploaderName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-scoped student or admin profile storing recent study history without self-assigned roles or PII.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name from Google Sign-In."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional Google profile photo URL."
+        },
+        "lastOpenedDocIds": {
+          "type": "array",
+          "description": "Bounded list (max 20) of recently opened document IDs."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Server-managed registry of extra admin UIDs.",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Indicates the UID has admin privileges."
+        }
+      },
+      "required": ["enabled"]
+    }
+  },
+  "firestore": {
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/StudySubject" },
+      "description": "Shared subject cards for the vertical home grid."
+    },
+    "/documents/{docId}": {
+      "schema": { "$ref": "#/entities/StudyDocument" },
+      "description": "Shared learning portal catalog metadata linked to admin Google Drive files."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user profile and recently opened document IDs."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Read-only admin registry managed outside client SDKs."
+    }
+  }
+}

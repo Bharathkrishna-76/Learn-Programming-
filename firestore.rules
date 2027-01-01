@@ -1,0 +1,183 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ─── Shared Hardened Primitives ───
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedAdminEmail() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'echo.cloud76@gmail.com';
+    }
+
+    function isAdmin() {
+      return isVerifiedAdminEmail() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    // ─── Validation Blueprints ───
+    function isValidSubject(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9_\\-]+$') &&
+             data.colorKey is string && data.colorKey in ['teal', 'coral', 'amber', 'sky', 'violet', 'magenta', 'emerald', 'cobalt', 'indigo', 'rose'] &&
+             data.visibility is string && data.visibility in ['published', 'draft'] &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDocument(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             data.subjectId is string && isValidId(data.subjectId) &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 60 &&
+             data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.fileExtension is string && data.fileExtension.size() <= 20 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 150 &&
+             data.sizeBytes is int && data.sizeBytes >= 0 && data.sizeBytes <= 52428800 &&
+             data.driveFileId is string && data.driveFileId.size() >= 1 && data.driveFileId.size() <= 128 &&
+             (!('driveFolderId' in data) || (data.driveFolderId is string && data.driveFolderId.size() <= 128)) &&
+             data.driveDownloadUrl is string && data.driveDownloadUrl.size() >= 1 && data.driveDownloadUrl.size() <= 500 &&
+             data.driveWebViewLink is string && data.driveWebViewLink.size() >= 1 && data.driveWebViewLink.size() <= 500 &&
+             data.visibility is string && data.visibility in ['published', 'draft'] &&
+             data.uploaderUid is string && data.uploaderUid.size() >= 1 && data.uploaderUid.size() <= 128 &&
+             data.uploaderName is string && data.uploaderName.size() >= 1 && data.uploaderName.size() <= 120 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('lastOpenedDocIds' in data) || (
+               data.lastOpenedDocIds is list &&
+               data.lastOpenedDocIds.size() <= 20 &&
+               (data.lastOpenedDocIds.size() == 0 || data.lastOpenedDocIds[0] is string)
+             )) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // ─── Shared Subject Cards ───
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId) &&
+                    (existing().visibility == 'published' || isAdmin());
+
+      // No get()/exists() calls in allow list for O(1) rule evaluation
+      allow list: if isSignedIn() &&
+                     (resource.data.visibility == 'published' || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(subjectId) &&
+                       incoming().keys().hasAll(['name', 'slug', 'colorKey', 'visibility', 'sortOrder', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'slug', 'colorKey', 'description', 'visibility', 'sortOrder', 'createdAt', 'updatedAt']) &&
+                       isValidSubject(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(subjectId) &&
+                       isValidSubject(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'colorKey', 'description', 'visibility', 'sortOrder', 'updatedAt']) &&
+                       isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(subjectId) && isAdmin();
+    }
+
+    // ─── Shared Learning Documents Catalog ───
+    match /documents/{docId} {
+      allow get: if isSignedIn() && isValidId(docId) &&
+                    (existing().visibility == 'published' || isAdmin());
+
+      // Students must filter .whereEqualTo("visibility", "published"); verified admin email can list all
+      allow list: if isSignedIn() &&
+                     (resource.data.visibility == 'published' || isVerifiedAdminEmail());
+
+      allow create: if isSignedIn() &&
+                       isValidId(docId) &&
+                       incoming().keys().hasAll([
+                         'title', 'subjectId', 'subjectName', 'fileName', 'fileExtension',
+                         'mimeType', 'sizeBytes', 'driveFileId', 'driveDownloadUrl',
+                         'driveWebViewLink', 'visibility', 'uploaderUid', 'uploaderName',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'description', 'subjectId', 'subjectName', 'fileName',
+                         'fileExtension', 'mimeType', 'sizeBytes', 'driveFileId',
+                         'driveFolderId', 'driveDownloadUrl', 'driveWebViewLink',
+                         'visibility', 'uploaderUid', 'uploaderName', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().uploaderUid == request.auth.uid &&
+                       isValidDocument(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       isValidId(docId) &&
+                       isValidDocument(incoming()) &&
+                       incoming().uploaderUid == existing().uploaderUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'description', 'subjectId', 'subjectName', 'visibility', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+
+      allow delete: if isSignedIn() && isValidId(docId) && isAdmin();
+    }
+
+    // ─── Owner-Scoped User Profiles ───
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) &&
+                    (request.auth.uid == userId || isAdmin());
+
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'lastOpenedDocIds', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'lastOpenedDocIds', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ─── Server-Managed Admin Registry ───
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">CampusVault</string>
+    <string name="tagline">Your campus study hub, powered by Google Drive</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="nav_subjects">Subjects</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_profile">Profile</string>
+    <string name="upload_material">Upload</string>
+    <string name="admin_badge">Admin</string>
+    <string name="student_badge">Student</string>
+    <string name="search_hint">Search subjects or materials…</string>
+    <string name="search_all_hint">Search all study materials…</string>
+    <string name="open_in_drive">Open in Drive</string>
+    <string name="share_file">Share</string>
+    <string name="retry">Retry</string>
+    <string name="cancel">Cancel</string>
+    <string name="save_changes">Save Changes</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="copy_code">Copy</string>
+    <string name="copied_code">Copied to clipboard</string>
+    <string name="connect_drive">Connect Google Drive</string>
+    <string name="drive_connected">Google Drive connected</string>
+    <string name="drive_not_connected">Drive access requested on upload</string>
+</resources>

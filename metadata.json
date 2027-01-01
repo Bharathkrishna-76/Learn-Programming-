@@ -1,0 +1,6 @@
+{
+  "name": "CampusVault",
+  "description": "A vibrant modern campus learning portal with Google Sign-In, subject cards, Google Drive uploads for admin, and an automatic in-app PDF, code, and notes viewer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
