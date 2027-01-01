@@ -2,6 +2,9 @@ name: Build & Release Android APK
 
 on:
   push:
+    branches:
+      - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
@@ -41,10 +44,12 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR" ]; then
             mkdir -p "$SDK_DIR/licenses"
-            SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1)
+            printf "\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n8933bad161af4178b1185d1a37fbf41ea5269c55\nd56f5187479451eabf01fb78af6dfcb131a6481e" >> "$SDK_DIR/licenses/android-sdk-license"
+            printf "\n84831b9409646a918e30573bab4c9c91346d8abd" >> "$SDK_DIR/licenses/android-sdk-preview-license"
+            SDKMANAGER=$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || true)
             if [ -n "$SDKMANAGER" ]; then
               set +o pipefail
-              yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null
+              yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
               set -o pipefail
             fi
           fi
@@ -58,11 +63,18 @@ jobs:
         run: |
           if [ -n "${GOOGLE_SERVICES_JSON//[[:space:]]/}" ]; then
             mkdir -p app
+            TMP_GS=$(mktemp)
             TRIMMED=$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed -e 's/^[[:space:]]*//')
             if printf '%s' "$TRIMMED" | grep -q '^{'; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > "$TMP_GS"
             else
-              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 -d > "$TMP_GS" 2>/dev/null || true
+            fi
+            if python3 -m json.tool "$TMP_GS" >/dev/null 2>&1; then
+              mv "$TMP_GS" app/google-services.json
+            else
+              rm -f "$TMP_GS"
+              echo "::warning::GOOGLE_SERVICES_JSON secret was not valid JSON; keeping repository app/google-services.json."
             fi
           fi
 
@@ -114,7 +126,22 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          set +e
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee gradle-build.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -A 6 -E "^(\* What went wrong:|FAILURE:|Execution failed|Caused by:|e: )" gradle-build.log | head -n 12 | tr '\n' ' ')
+            echo "::error::Gradle release build failed: ${ERR_SUMMARY:-Check job summary below}"
+            {
+              echo "### Gradle Build Error Log"
+              echo '```text'
+              tail -n 80 gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
+          fi
 
       - name: Build Debug APK (fallback when release keystore secrets are not set)
         if: steps.signing.outputs.signed_release != 'true'
@@ -125,7 +152,21 @@ jobs:
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace --console=plain -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" 2>&1 | tee gradle-build.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          if [ "$STATUS" -ne 0 ]; then
+            ERR_SUMMARY=$(grep -A 6 -E "^(\* What went wrong:|FAILURE:|Execution failed|Caused by:|e: )" gradle-build.log | head -n 12 | tr '\n' ' ')
+            echo "::error::Gradle debug build failed: ${ERR_SUMMARY:-Check job summary below}"
+            {
+              echo "### Gradle Build Error Log"
+              echo '```text'
+              tail -n 80 gradle-build.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$STATUS"
+          fi
 
       - name: Collect APK output
         id: apk
@@ -139,7 +180,7 @@ jobs:
             OUT="dist/CampusVault-debug.apk"
           fi
           if [ -z "$SRC" ] || [ ! -f "$SRC" ]; then
-            echo "Error: APK file not found"
+            echo "::error::APK file not found after Gradle build"
             exit 1
           fi
           cp "$SRC" "$OUT"
@@ -154,7 +195,7 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.version.outputs.version_name }}
