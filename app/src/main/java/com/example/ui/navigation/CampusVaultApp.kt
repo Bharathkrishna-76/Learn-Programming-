@@ -19,6 +19,9 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -38,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +52,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -103,7 +110,44 @@ private sealed interface ActiveOverlay {
 
 @Composable
 fun CampusVaultApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val updateRepository = remember(context) { UpdateRepository(context) }
+    val configuredRepo = remember(updateRepository) { updateRepository.getConfiguredRepo() }
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
+    var lastCheckMs by remember { mutableLongStateOf(0L) }
+
+    fun triggerUpdateCheck(silentIfUpToDate: Boolean) {
+        if (configuredRepo.isBlank()) {
+            if (!silentIfUpToDate) {
+                updateState = UpdateCheckState.Error("Auto-updates activate automatically in GitHub Actions APK builds.")
+            }
+            return
+        }
+        if (updateState is UpdateCheckState.Checking) return
+        lastCheckMs = System.currentTimeMillis()
+        scope.launch {
+            updateState = UpdateCheckState.Checking
+            val result = updateRepository.checkLatestRelease(configuredRepo)
+            result.onSuccess { info ->
+                updateState = if (info.isNewerThanInstalled) {
+                    UpdateCheckState.UpdateAvailable(info)
+                } else {
+                    UpdateCheckState.UpToDate(updateRepository.currentVersionName())
+                }
+            }.onFailure { e ->
+                updateState = if (silentIfUpToDate) {
+                    UpdateCheckState.Idle
+                } else {
+                    UpdateCheckState.Error(e.localizedMessage ?: "Failed to check updates.")
+                }
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -111,6 +155,19 @@ fun CampusVaultApp() {
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    DisposableEffect(lifecycleOwner, configuredRepo) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && configuredRepo.isNotBlank()) {
+                val now = System.currentTimeMillis()
+                if (now - lastCheckMs > 60_000L) {
+                    triggerUpdateCheck(silentIfUpToDate = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val user = currentUser
@@ -123,8 +180,60 @@ fun CampusVaultApp() {
                 displayName = user.displayName.orEmpty(),
                 email = user.email.orEmpty(),
                 photoUrl = user.photoUrl?.toString(),
+                currentVersion = updateRepository.currentVersionName(),
+                configuredGithubRepo = configuredRepo,
+                updateState = updateState,
+                onCheckForUpdates = { triggerUpdateCheck(silentIfUpToDate = false) },
+                onDownloadUpdate = { url -> UpdateRepository.openReleaseDownload(context, url) },
             )
         }
+    }
+
+    val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)?.release
+    if (availableUpdate != null && dismissedUpdateTag != availableUpdate.tagName) {
+        AlertDialog(
+            onDismissRequest = { dismissedUpdateTag = availableUpdate.tagName },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = CobaltPrimary,
+                )
+            },
+            title = { Text("Update available (${availableUpdate.tagName})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "A new version of CampusVault is ready (installed: v${updateRepository.currentVersionName()}).",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    val notes = availableUpdate.releaseNotes.trim().take(360)
+                    if (notes.isNotBlank()) {
+                        Text(
+                            text = notes,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        dismissedUpdateTag = availableUpdate.tagName
+                        UpdateRepository.openReleaseDownload(context, availableUpdate.apkDownloadUrl)
+                    },
+                    modifier = Modifier.testTag("dialog_download_update_button"),
+                ) {
+                    Text("Update")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { dismissedUpdateTag = availableUpdate.tagName }) {
+                    Text("Later")
+                }
+            },
+        )
     }
 }
 
@@ -134,6 +243,11 @@ private fun AuthenticatedShell(
     displayName: String,
     email: String,
     photoUrl: String?,
+    currentVersion: String,
+    configuredGithubRepo: String,
+    updateState: UpdateCheckState,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdate: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -142,7 +256,6 @@ private fun AuthenticatedShell(
 
     val catalogRepository = remember(context) { CatalogRepository(context) }
     val driveRepository = remember { DriveRepository() }
-    val updateRepository = remember(context) { UpdateRepository(context) }
 
     val catalogViewModel: CatalogViewModel = viewModel(
         key = "catalog_$uid",
@@ -175,41 +288,6 @@ private fun AuthenticatedShell(
     var currentTab by remember { mutableStateOf(MainTab.SUBJECTS) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
     var docPendingDelete by remember { mutableStateOf<StudyDocument?>(null) }
-    var configuredRepo by remember { mutableStateOf(updateRepository.getConfiguredRepo()) }
-    var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
-    var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
-
-    fun triggerUpdateCheck(repo: String = configuredRepo, silentIfUpToDate: Boolean = false) {
-        if (repo.isBlank()) {
-            if (!silentIfUpToDate) {
-                updateState = UpdateCheckState.Error("Enter your GitHub repo as owner/repo first.")
-            }
-            return
-        }
-        scope.launch {
-            updateState = UpdateCheckState.Checking
-            val result = updateRepository.checkLatestRelease(repo)
-            result.onSuccess { info ->
-                updateState = if (info.isNewerThanInstalled) {
-                    UpdateCheckState.UpdateAvailable(info)
-                } else {
-                    UpdateCheckState.UpToDate(updateRepository.currentVersionName())
-                }
-            }.onFailure { e ->
-                updateState = if (silentIfUpToDate) {
-                    UpdateCheckState.Idle
-                } else {
-                    UpdateCheckState.Error(e.localizedMessage ?: "Failed to check updates.")
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (configuredRepo.isNotBlank()) {
-            triggerUpdateCheck(configuredRepo, silentIfUpToDate = true)
-        }
-    }
 
     val allSubjects = remember(subjectCardsState) {
         (subjectCardsState as? UiState.Success)?.data?.map { it.subject }.orEmpty()
@@ -409,27 +487,11 @@ private fun AuthenticatedShell(
                                     driveConnected = driveConnected,
                                     subjectCount = allSubjects.size,
                                     documentCount = allDocs.size,
-                                    currentVersion = updateRepository.currentVersionName(),
-                                    configuredGithubRepo = configuredRepo,
+                                    currentVersion = currentVersion,
+                                    configuredGithubRepo = configuredGithubRepo,
                                     updateState = updateState,
-                                    onSaveGithubRepo = { raw ->
-                                        val result = updateRepository.saveConfiguredRepo(raw)
-                                        result.onSuccess { saved ->
-                                            configuredRepo = saved
-                                            if (saved.isNotBlank()) {
-                                                triggerUpdateCheck(saved, silentIfUpToDate = false)
-                                            } else {
-                                                updateState = UpdateCheckState.Idle
-                                            }
-                                        }.onFailure { e ->
-                                            updateState = UpdateCheckState.Error(
-                                                e.localizedMessage ?: "Invalid repository format."
-                                            )
-                                        }
-                                        result.isSuccess
-                                    },
-                                    onCheckForUpdates = { triggerUpdateCheck(configuredRepo, silentIfUpToDate = false) },
-                                    onDownloadUpdate = { url -> UpdateRepository.openReleaseDownload(context, url) },
+                                    onCheckForUpdates = onCheckForUpdates,
+                                    onDownloadUpdate = onDownloadUpdate,
                                     onConnectDrive = {
                                         requestDriveAuthorization(
                                             context = context,
@@ -480,39 +542,6 @@ private fun AuthenticatedShell(
             dismissButton = {
                 TextButton(onClick = { docPendingDelete = null }) {
                     Text("Cancel")
-                }
-            },
-        )
-    }
-
-    val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)?.release
-    if (availableUpdate != null && dismissedUpdateTag != availableUpdate.tagName) {
-        AlertDialog(
-            onDismissRequest = { dismissedUpdateTag = availableUpdate.tagName },
-            title = { Text("Update available (${availableUpdate.tagName})") },
-            text = {
-                val notes = availableUpdate.releaseNotes.take(400)
-                val body = if (notes.isNotBlank()) {
-                    "A new version of CampusVault is ready (you have ${updateRepository.currentVersionName()}).\n\n$notes"
-                } else {
-                    "A new version of CampusVault is ready to download (you have ${updateRepository.currentVersionName()})."
-                }
-                Text(body)
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        dismissedUpdateTag = availableUpdate.tagName
-                        UpdateRepository.openReleaseDownload(context, availableUpdate.apkDownloadUrl)
-                    },
-                    modifier = Modifier.testTag("dialog_download_update_button"),
-                ) {
-                    Text("Download APK")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { dismissedUpdateTag = availableUpdate.tagName }) {
-                    Text("Later")
                 }
             },
         )

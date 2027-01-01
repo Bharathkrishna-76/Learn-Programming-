@@ -42,21 +42,9 @@ class UpdateRepository(private val context: Context) {
         .build()
 
     fun getConfiguredRepo(): String {
+        val baked = normalizeRepoSlug(BuildConfig.GITHUB_REPOSITORY)
+        if (baked.isNotBlank()) return baked
         return prefs.getString(KEY_GITHUB_REPO, "").orEmpty().trim()
-    }
-
-    fun saveConfiguredRepo(rawInput: String): Result<String> {
-        val normalized = normalizeRepoSlug(rawInput)
-        if (normalized.isEmpty()) {
-            prefs.edit().remove(KEY_GITHUB_REPO).apply()
-            return Result.success("")
-        }
-        val valid = Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(normalized)
-        if (!valid) {
-            return Result.failure(IllegalArgumentException("Use the format owner/repo (for example, username/campusvault)."))
-        }
-        prefs.edit().putString(KEY_GITHUB_REPO, normalized).apply()
-        return Result.success(normalized)
     }
 
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
@@ -67,7 +55,7 @@ class UpdateRepository(private val context: Context) {
                 val normalized = normalizeRepoSlug(repoSlug)
                 if (!Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(normalized)) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("Enter your GitHub repository as owner/repo in Profile → App Updates.")
+                        IllegalArgumentException("Auto-updates activate automatically in APKs built by GitHub Actions.")
                     )
                 }
 
@@ -172,7 +160,9 @@ class UpdateRepository(private val context: Context) {
         fun openReleaseDownload(context: Context, url: String) {
             if (url.isBlank()) return
             try {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 context.startActivity(intent)
             } catch (_: Exception) {
                 Toast.makeText(context, "No browser available to open the download link.", Toast.LENGTH_SHORT).show()

@@ -34,14 +34,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -77,7 +72,6 @@ fun ProfileScreen(
     currentVersion: String,
     configuredGithubRepo: String,
     updateState: UpdateCheckState,
-    onSaveGithubRepo: (String) -> Boolean,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
     onConnectDrive: () -> Unit,
@@ -85,8 +79,6 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
-    var repoInput by remember(configuredGithubRepo) { mutableStateOf(configuredGithubRepo) }
-    var editingRepo by remember { mutableStateOf(configuredGithubRepo.isBlank()) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -311,14 +303,14 @@ fun ProfileScreen(
                             )
                             Text(
                                 text = when (updateState) {
-                                    is UpdateCheckState.Checking -> "Checking GitHub releases…"
+                                    is UpdateCheckState.Checking -> "Checking for new release…"
                                     is UpdateCheckState.UpToDate -> "Version $currentVersion · Up to date"
                                     is UpdateCheckState.UpdateAvailable -> "New release ${updateState.release.tagName} available"
                                     is UpdateCheckState.Error -> updateState.message
                                     UpdateCheckState.Idle -> if (configuredGithubRepo.isBlank()) {
-                                        "Version $currentVersion · Link your GitHub repo"
+                                        "Version $currentVersion · Auto-updates activate in GitHub APK builds"
                                     } else {
-                                        "Version $currentVersion · $configuredGithubRepo"
+                                        "Version $currentVersion · Auto-checks on launch"
                                     }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -329,64 +321,9 @@ fun ProfileScreen(
                                 },
                             )
                         }
-                        if (!editingRepo && configuredGithubRepo.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { editingRepo = true },
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("edit_github_repo_button"),
-                            ) {
-                                Text("Edit", style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
                     }
 
-                    if (editingRepo) {
-                        OutlinedTextField(
-                            value = repoInput,
-                            onValueChange = { repoInput = it },
-                            label = { Text("GitHub repository") },
-                            placeholder = { Text("owner/repo") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("github_repo_input"),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (configuredGithubRepo.isNotBlank()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        repoInput = configuredGithubRepo
-                                        editingRepo = false
-                                    },
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp),
-                                ) {
-                                    Text("Cancel")
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    if (onSaveGithubRepo(repoInput)) {
-                                        editingRepo = false
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("save_github_repo_button"),
-                            ) {
-                                Text("Save & Check")
-                            }
-                        }
-                    } else if (updateState is UpdateCheckState.UpdateAvailable) {
+                    if (updateState is UpdateCheckState.UpdateAvailable) {
                         Button(
                             onClick = { onDownloadUpdate(updateState.release.apkDownloadUrl) },
                             shape = RoundedCornerShape(14.dp),
@@ -402,7 +339,7 @@ fun ProfileScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text("Download APK (${updateState.release.tagName})")
+                            Text("Update (${updateState.release.tagName})")
                         }
                         OutlinedButton(
                             onClick = onCheckForUpdates,
@@ -414,7 +351,7 @@ fun ProfileScreen(
                         ) {
                             Text("Check again")
                         }
-                    } else {
+                    } else if (configuredGithubRepo.isNotBlank()) {
                         Button(
                             onClick = onCheckForUpdates,
                             enabled = updateState !is UpdateCheckState.Checking,

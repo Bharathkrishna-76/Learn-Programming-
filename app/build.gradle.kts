@@ -16,8 +16,13 @@ android {
     applicationId = "com.aistudio.campusvault.kprmdx"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val envVersionName = (System.getenv("APP_VERSION_NAME") ?: "").trim().removePrefix("v").removePrefix("V")
+    val envVersionCode = System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()
+    versionCode = envVersionCode ?: 1
+    versionName = if (envVersionName.isNotBlank()) envVersionName else "1.0"
+
+    val githubRepo = (System.getenv("GITHUB_REPOSITORY") ?: "").trim().replace("\"", "")
+    buildConfigField("String", "GITHUB_REPOSITORY", "\"$githubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
