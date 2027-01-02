@@ -1,0 +1,21 @@
+{
+  "repo": "",
+  "tagName": "v1.0.0",
+  "version": "1.0.0",
+  "title": "CampusVault v1.0.0",
+  "channel": "production",
+  "publishedAt": "",
+  "apkName": "CampusVault-production-release.apk",
+  "apkSizeBytes": 0,
+  "apkDownloadUrl": "",
+  "releasePageUrl": "",
+  "pagesUrl": "",
+  "downloadPageUrl": "",
+  "highlights": [
+    "Secure in-app document viewer with screenshot protection for students",
+    "Organized subject folders, multi-file upload, and automatic Google Drive sync",
+    "Admin multi-select floating action bar for Copy, Cut, Move, Hide/Show, and Delete",
+    "In-app APK updates with live download progress and Install Later option",
+    "One-tap Share & Invite synced directly with the latest production release"
+  ]
+}

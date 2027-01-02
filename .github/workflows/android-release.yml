@@ -9,26 +9,41 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
+      release_channel:
+        description: "Release channel: 'demo' for testing (no user updates) or 'production' (sends in-app update to all users)"
+        type: choice
+        options:
+          - demo
+          - production
+        default: demo
       create_release:
         description: "Publish a GitHub Release with the APK attached"
         type: boolean
         default: true
       release_tag:
-        description: "Tag name for manual release (e.g. v1.1.0)"
+        description: "Optional version tag (e.g. v1.1.0). Leave blank to auto-number."
         type: string
         default: ""
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   build-apk:
     name: Build CampusVault APK
     runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.version.outputs.channel }}
+      release_tag: ${{ steps.version.outputs.release_tag }}
+      pages_url: ${{ steps.pages_meta.outputs.pages_url }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -95,14 +110,34 @@ jobs:
             echo "signed_release=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Determine release version metadata
+      - name: Determine release channel and version metadata
         id: version
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_CHANNEL: ${{ inputs.release_channel }}
+          EVENT_NAME: ${{ github.event_name }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
+          IS_TAG=false
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            IS_TAG=true
+          fi
+
+          # Default every branch push to DEMO (no in-app updates sent to users).
+          # Only manual dispatch with channel=production OR pushing a non-demo v* tag goes to PRODUCTION.
+          CHANNEL="demo"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_CHANNEL" = "production" ]; then
+            CHANNEL="production"
+          elif [ "$IS_TAG" = "true" ]; then
+            LOWER_TAG=$(printf '%s' "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]')
+            case "$LOWER_TAG" in
+              *-demo*|*-beta*|*-alpha*|*-rc*) CHANNEL="demo" ;;
+              *) CHANNEL="production" ;;
+            esac
+          fi
+
           RAW_TAG="$INPUT_RELEASE_TAG"
-          if [ -z "$RAW_TAG" ] && [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+          if [ -z "$RAW_TAG" ] && [ "$IS_TAG" = "true" ]; then
             RAW_TAG="$GITHUB_REF_NAME"
           fi
           CLEAN_VER="${RAW_TAG#v}"
@@ -110,7 +145,11 @@ jobs:
           if [ -z "$CLEAN_VER" ]; then
             CLEAN_VER="1.0.${RUN_NUMBER}"
           fi
-          VER_CODE=$(printf '%s' "$CLEAN_VER" | awk -F. -v run="$RUN_NUMBER" '{
+
+          # Strip any pre-release suffix when computing numeric versionCode
+          BASE_VER="${CLEAN_VER%%-*}"
+          BASE_VER="${BASE_VER%%+*}"
+          VER_CODE=$(printf '%s' "$BASE_VER" | awk -F. -v run="$RUN_NUMBER" '{
             maj = ($1 ~ /^[0-9]+$/) ? $1 : 1;
             min = ($2 ~ /^[0-9]+$/) ? $2 : 0;
             pat = ($3 ~ /^[0-9]+$/) ? $3 : 0;
@@ -118,8 +157,49 @@ jobs:
             if (code < 1) code = run;
             printf "%d", code
           }')
-          echo "version_name=$CLEAN_VER" >> "$GITHUB_OUTPUT"
+
+          if [ "$CHANNEL" = "demo" ]; then
+            case "$CLEAN_VER" in
+              *-demo*|*-beta*|*-alpha*|*-rc*) FULL_VER="$CLEAN_VER" ;;
+              *) FULL_VER="${CLEAN_VER}-demo" ;;
+            esac
+            RELEASE_TAG="v${FULL_VER}"
+            RELEASE_NAME="CampusVault v${FULL_VER} (Demo)"
+            IS_PRERELEASE="true"
+            MAKE_LATEST="false"
+            ARTIFACT_NAME="CampusVault-DEMO-APK"
+          else
+            FULL_VER="$BASE_VER"
+            RELEASE_TAG="v${FULL_VER}"
+            RELEASE_NAME="CampusVault v${FULL_VER}"
+            IS_PRERELEASE="false"
+            MAKE_LATEST="true"
+            ARTIFACT_NAME="CampusVault-PRODUCTION-APK"
+          fi
+
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "version_name=$FULL_VER" >> "$GITHUB_OUTPUT"
           echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "release_name=$RELEASE_NAME" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "make_latest=$MAKE_LATEST" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+
+          {
+            if [ "$CHANNEL" = "demo" ]; then
+              echo "### 🧪 Demo Build ($RELEASE_TAG)"
+              echo "Users will **NOT** receive an in-app update notification for this build."
+              echo ""
+              echo "After testing the demo APK with no issues, promote to **Production**:"
+              echo "1. Go to **Actions → Build & Release Android APK → Run workflow**"
+              echo "2. Choose **release_channel: production**"
+              echo "3. Click **Run workflow** (or push a tag like \`v${BASE_VER}\`)"
+            else
+              echo "### 🚀 Production Release ($RELEASE_TAG)"
+              echo "This release will be marked **Latest** and notify all users in-app to update."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build signed Release APK
         if: steps.signing.outputs.signed_release == 'true'
@@ -189,12 +269,13 @@ jobs:
         id: apk
         run: |
           mkdir -p dist
+          CHANNEL="${{ steps.version.outputs.channel }}"
           if [ "${{ steps.signing.outputs.signed_release }}" = "true" ]; then
             SRC=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-            OUT="dist/CampusVault-release.apk"
+            OUT="dist/CampusVault-${CHANNEL}-release.apk"
           else
             SRC=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
-            OUT="dist/CampusVault-debug.apk"
+            OUT="dist/CampusVault-${CHANNEL}-debug.apk"
           fi
           if [ -z "$SRC" ] || [ ! -f "$SRC" ]; then
             echo "::error::APK file not found after Gradle build"
@@ -204,18 +285,175 @@ jobs:
           echo "apk_path=$OUT" >> "$GITHUB_OUTPUT"
           echo "apk_name=$(basename "$OUT")" >> "$GITHUB_OUTPUT"
 
+      - name: Prepare synced release notes & GitHub Pages manifest
+        id: pages_meta
+        if: steps.version.outputs.channel == 'production'
+        env:
+          REPO_SLUG: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          APK_NAME: ${{ steps.apk.outputs.apk_name }}
+        run: |
+          python3 - <<'PYEOF'
+          import datetime
+          import json
+          import os
+          import re
+          import subprocess
+
+          repo = os.environ["REPO_SLUG"].strip()
+          tag = os.environ["RELEASE_TAG"].strip()
+          version = os.environ["VERSION_NAME"].strip()
+          apk_path = os.environ["APK_PATH"].strip()
+          apk_name = os.environ["APK_NAME"].strip()
+
+          owner, name = repo.split("/", 1)
+          if name.lower() == f"{owner.lower()}.github.io":
+              pages_url = f"https://{owner.lower()}.github.io/"
+          else:
+              pages_url = f"https://{owner.lower()}.github.io/{name}/"
+
+          download_page_url = f"{pages_url}download.html"
+          release_page_url = f"https://github.com/{repo}/releases/tag/{tag}"
+          apk_download_url = f"https://github.com/{repo}/releases/download/{tag}/{apk_name}"
+          apk_size = os.path.getsize(apk_path) if os.path.isfile(apk_path) else 0
+          published_at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def run_git(args):
+              res = subprocess.run(["git"] + args, capture_output=True, text=True, check=False)
+              return res.stdout.strip() if res.returncode == 0 else ""
+
+          # Find previous production tag (skip demo/alpha/beta/rc and current tag)
+          tags_raw = run_git(["tag", "--sort=-creatordate"])
+          prev_tag = ""
+          for t in tags_raw.splitlines():
+              tl = t.strip().lower()
+              if not tl or t.strip() == tag:
+                  continue
+              if any(s in tl for s in ("-demo", "-alpha", "-beta", "-rc")):
+                  continue
+              prev_tag = t.strip()
+              break
+
+          log_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          raw_log = run_git(["log", log_range, "--no-merges", "--pretty=format:%s", "-n", "12"])
+          highlights = []
+          seen = set()
+          for line in raw_log.splitlines():
+              clean = re.sub(r"\s+", " ", line).strip()
+              if not clean or clean.lower().startswith("merge "):
+                  continue
+              key = clean.lower()
+              if key in seen:
+                  continue
+              seen.add(key)
+              highlights.append(clean)
+              if len(highlights) >= 8:
+                  break
+
+          if not highlights:
+              highlights = [
+                  "Performance and reliability improvements across CampusVault",
+                  "Latest verified production build with automatic Drive sync",
+              ]
+
+          md_lines = [
+              f"🚀 **CampusVault {tag} — Production Release**",
+              "",
+              "### What's New",
+          ]
+          for item in highlights:
+              md_lines.append(f"- {item}")
+          md_lines.extend([
+              "",
+              "### Quick Download & Invite",
+              f"- **Download Page (Latest Only):** {pages_url}",
+              f"- **One-Tap Latest APK Redirect:** {download_page_url}",
+              f"- **Direct APK:** {apk_download_url}",
+          ])
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write("\n".join(md_lines) + "\n")
+
+          os.makedirs("docs", exist_ok=True)
+          manifest = {
+              "repo": repo,
+              "tagName": tag,
+              "version": version,
+              "title": f"CampusVault {tag}",
+              "channel": "production",
+              "publishedAt": published_at,
+              "apkName": apk_name,
+              "apkSizeBytes": apk_size,
+              "apkDownloadUrl": apk_download_url,
+              "releasePageUrl": release_page_url,
+              "pagesUrl": pages_url,
+              "downloadPageUrl": download_page_url,
+              "highlights": highlights,
+          }
+          with open("docs/latest-release.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2)
+              f.write("\n")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as out:
+                  out.write(f"pages_url={pages_url}\n")
+          PYEOF
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: CampusVault-APK
+          name: ${{ steps.version.outputs.artifact_name }}
           path: ${{ steps.apk.outputs.apk_path }}
           retention-days: 30
 
-      - name: Publish GitHub Release
-        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true)
+      - name: Publish Demo Pre-Release (no user updates)
+        if: steps.version.outputs.channel == 'demo' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ steps.version.outputs.version_name }}
-          name: CampusVault v${{ steps.version.outputs.version_name }}
+          tag_name: ${{ steps.version.outputs.release_tag }}
+          name: ${{ steps.version.outputs.release_name }}
+          body: |
+            🧪 **Demo / Pre-release build for testing only.**
+            Installed apps will **not** show an update prompt for this release, and GitHub Pages will **not** be updated.
+            Once verified with no issues, run the workflow manually with `release_channel: production` to roll out the update to users and refresh GitHub Pages.
+          prerelease: true
+          make_latest: "false"
           generate_release_notes: true
           files: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Publish Production Release (updates all users in-app)
+        if: steps.version.outputs.channel == 'production' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.release_tag }}
+          name: ${{ steps.version.outputs.release_name }}
+          body_path: release_notes.md
+          prerelease: false
+          make_latest: "true"
+          generate_release_notes: false
+          files: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Configure GitHub Pages
+        if: steps.version.outputs.channel == 'production' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
+        uses: actions/configure-pages@v5
+
+      - name: Upload GitHub Pages artifact (latest production only)
+        if: steps.version.outputs.channel == 'production' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy-pages:
+    name: Deploy Latest Release to GitHub Pages
+    needs: build-apk
+    if: needs.build-apk.outputs.channel == 'production' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.create_release == true))
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

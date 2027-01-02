@@ -1,8 +1,17 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,17 +27,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoGraph
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
@@ -51,6 +64,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -67,7 +82,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -81,7 +98,9 @@ import com.example.data.StudyDocument
 import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.ui.theme.CobaltContainer
+import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CoralContainer
+import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.OnCobaltContainer
 import com.example.ui.theme.OnCoralContainer
 import com.example.ui.theme.subjectVisualFor
@@ -302,6 +321,7 @@ fun FolderCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DocumentListItem(
     document: StudyDocument,
@@ -316,18 +336,53 @@ fun DocumentListItem(
     onToggleVisibility: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val haptics = LocalHapticFeedback.current
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) CobaltContainer.copy(alpha = 0.85f) else MaterialTheme.colorScheme.surface,
+        label = "doc_card_container",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) CobaltPrimary else Color.Transparent,
+        label = "doc_card_border",
+    )
+    val checkScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0.85f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "doc_check_scale",
+    )
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("document_card_${document.id}")
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onOpen),
+            .combinedClickable(
+                onClick = {
+                    if (selectionMode && onToggleSelect != null) {
+                        onToggleSelect()
+                    } else {
+                        onOpen()
+                    }
+                },
+                onLongClick = if (isAdmin && onLongPress != null) {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongPress()
+                    }
+                } else {
+                    null
+                },
+            ),
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = if (isSelected) BorderStroke(2.dp, borderColor) else null,
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 4.dp else 1.dp),
     ) {
         Row(
             modifier = Modifier
@@ -336,19 +391,50 @@ fun DocumentListItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(accentColor.copy(alpha = 0.13f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Description,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(24.dp),
-                )
+            if (selectionMode) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .scale(checkScale)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            if (isSelected) CobaltPrimary else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .then(
+                            if (!isSelected) {
+                                Modifier.border(
+                                    width = 1.5.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(14.dp),
+                                )
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Description,
+                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                        tint = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accentColor.copy(alpha = 0.13f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Description,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
 
             Column(
@@ -421,7 +507,7 @@ fun DocumentListItem(
                 }
             }
 
-            if (isAdmin && (onEdit != null || onCopy != null || onCut != null || onMoveTo != null || onToggleVisibility != null || onDelete != null)) {
+            if (isAdmin && !selectionMode && (onEdit != null || onCopy != null || onCut != null || onMoveTo != null || onToggleVisibility != null || onDelete != null)) {
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
@@ -660,4 +746,199 @@ fun formatFileSize(bytes: Long): String {
 
 fun formatShortDate(date: Date): String {
     return SimpleDateFormat("MMM d", Locale.US).format(date)
+}
+
+@Composable
+fun MultiSelectActionBar(
+    selectedCount: Int,
+    allSelected: Boolean,
+    anyPublished: Boolean,
+    onSelectAllToggle: () -> Unit,
+    onCopy: () -> Unit,
+    onCut: () -> Unit,
+    onMove: () -> Unit,
+    onToggleVisibility: () -> Unit,
+    onDelete: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val barBg = MaterialTheme.colorScheme.inverseSurface
+    val barFg = MaterialTheme.colorScheme.inverseOnSurface
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 560.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .testTag("multi_select_action_bar"),
+        shape = RoundedCornerShape(26.dp),
+        color = barBg,
+        shadowElevation = 12.dp,
+        tonalElevation = 6.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = CobaltPrimary,
+                ) {
+                    Text(
+                        text = "$selectedCount selected",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    onClick = onSelectAllToggle,
+                    shape = RoundedCornerShape(50),
+                    color = barFg.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("multi_select_all_button"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DoneAll,
+                            contentDescription = null,
+                            tint = barFg,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (allSelected) "None" else "All",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = barFg,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("multi_select_close_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Exit selection mode",
+                        tint = barFg,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MultiSelectPillButton(
+                    icon = Icons.Rounded.ContentCopy,
+                    label = "Copy",
+                    tint = Color(0xFF7CB2FF),
+                    textColor = barFg,
+                    enabled = selectedCount > 0,
+                    tag = "multi_copy_button",
+                    onClick = onCopy,
+                )
+                MultiSelectPillButton(
+                    icon = Icons.Rounded.ContentCut,
+                    label = "Cut",
+                    tint = Color(0xFFFFD166),
+                    textColor = barFg,
+                    enabled = selectedCount > 0,
+                    tag = "multi_cut_button",
+                    onClick = onCut,
+                )
+                MultiSelectPillButton(
+                    icon = Icons.Rounded.DriveFileMove,
+                    label = "Move",
+                    tint = Color(0xFF5CE1E6),
+                    textColor = barFg,
+                    enabled = selectedCount > 0,
+                    tag = "multi_move_button",
+                    onClick = onMove,
+                )
+                MultiSelectPillButton(
+                    icon = if (anyPublished) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    label = if (anyPublished) "Hide" else "Show",
+                    tint = Color(0xFFC4A7FF),
+                    textColor = barFg,
+                    enabled = selectedCount > 0,
+                    tag = "multi_visibility_button",
+                    onClick = onToggleVisibility,
+                )
+                MultiSelectPillButton(
+                    icon = Icons.Rounded.DeleteOutline,
+                    label = "Delete",
+                    tint = CoralSecondary,
+                    textColor = CoralSecondary,
+                    enabled = selectedCount > 0,
+                    tag = "multi_delete_button",
+                    onClick = onDelete,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiSelectPillButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    textColor: Color,
+    enabled: Boolean,
+    tag: String,
+    onClick: () -> Unit,
+) {
+    val alpha = if (enabled) 1f else 0.4f
+    Column(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(tint.copy(alpha = 0.18f * alpha)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint.copy(alpha = alpha),
+                modifier = Modifier.size(19.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = textColor.copy(alpha = alpha),
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Engineering
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +75,7 @@ fun SubjectsHomeScreen(
     modifier: Modifier = Modifier,
     portalConfig: PortalConfig = PortalConfig(),
     onFeedbackClick: () -> Unit = {},
+    onShareInviteClick: () -> Unit = {},
 ) {
     val firstName = displayName.trim().substringBefore(" ").ifBlank { "there" }
     val greetingPrefix = remember { timeOfDayGreeting() }
@@ -108,31 +110,33 @@ fun SubjectsHomeScreen(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = "$greetingPrefix, $firstName",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
                             )
-                            Text(
-                                text = "Pick a subject",
-                                style = MaterialTheme.typography.displayMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                            IconButton(
+                                onClick = onShareInviteClick,
+                                modifier = Modifier.testTag("home_share_invite_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Share,
+                                    contentDescription = "Share and invite friends",
+                                    tint = CobaltPrimary,
+                                )
+                            }
                             if (!isAdmin) {
                                 IconButton(
                                     onClick = onFeedbackClick,
@@ -147,6 +151,13 @@ fun SubjectsHomeScreen(
                             }
                             RoleBadge(isAdmin = isAdmin)
                         }
+                        Text(
+                            text = "Pick a subject",
+                            style = MaterialTheme.typography.displayMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
 
                     if (isAdmin && portalConfig.maintenanceMode) {

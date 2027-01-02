@@ -210,9 +210,17 @@ enum class FileClipboardAction {
 }
 
 data class FileClipboardItem(
-    val document: StudyDocument,
+    val documents: List<StudyDocument>,
     val action: FileClipboardAction,
-)
+) {
+    constructor(document: StudyDocument, action: FileClipboardAction) : this(listOf(document), action)
+
+    val document: StudyDocument
+        get() = documents.first()
+
+    val count: Int
+        get() = documents.size
+}
 
 /**
  * Curated starter subject cards shown immediately on launch so the vertical

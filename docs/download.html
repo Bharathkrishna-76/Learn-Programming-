@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Downloading Latest CampusVault APK…</title>
+    <meta name="theme-color" content="#2b50ec" />
+    <link rel="stylesheet" href="./assets/styles.css" />
+    <style>
+      .redirect-wrap {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+      .redirect-card {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-xl);
+        padding: 32px 26px;
+        text-align: center;
+        box-shadow: var(--shadow-lg);
+      }
+      .redirect-card h1 {
+        margin: 14px 0 8px;
+        font-size: 1.55rem;
+        letter-spacing: -0.025em;
+      }
+      .redirect-card p {
+        margin: 0 0 22px;
+        color: var(--ink-secondary);
+        font-size: 0.95rem;
+      }
+      .spinner {
+        width: 40px;
+        height: 40px;
+        margin: 0 auto;
+        border-radius: 50%;
+        border: 4px solid var(--cobalt-soft);
+        border-top-color: var(--cobalt);
+        animation: spin 0.85s linear infinite;
+      }
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="bg-orbs" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <main class="redirect-wrap">
+      <div class="redirect-card">
+        <div class="spinner" aria-hidden="true"></div>
+        <h1 id="dl-title">Fetching latest release…</h1>
+        <p id="dl-sub">You’ll be redirected to the newest verified CampusVault production APK download automatically.</p>
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+          <a id="dl-button" class="btn btn-primary" href="./">Open Download Page</a>
+          <a class="btn btn-secondary" href="./">View What’s New</a>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      (async () => {
+        const isNonProd = (tag) => {
+          const l = String(tag || "").toLowerCase();
+          return l.includes("-demo") || l.includes("-alpha") || l.includes("-beta") || l.includes("-rc");
+        };
+
+        const detectRepo = (manifestRepo) => {
+          if (manifestRepo && /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(manifestRepo.trim())) {
+            return manifestRepo.trim();
+          }
+          const host = window.location.hostname || "";
+          const parts = window.location.pathname.split("/").filter(Boolean);
+          if (host.endsWith(".github.io")) {
+            const owner = host.slice(0, -".github.io".length);
+            if (owner && parts.length > 0 && !parts[0].endsWith(".html")) {
+              return owner + "/" + parts[0];
+            }
+          }
+          return "";
+        };
+
+        let target = "";
+        let tagLabel = "latest production release";
+        let repo = "";
+
+        try {
+          const mRes = await fetch("./latest-release.json?t=" + Date.now(), { cache: "no-store" });
+          if (mRes.ok) {
+            const m = await mRes.json();
+            repo = detectRepo(m.repo);
+            if (!isNonProd(m.tagName)) {
+              target = m.apkDownloadUrl || m.releasePageUrl || "";
+              if (m.tagName) tagLabel = m.tagName;
+            }
+          }
+        } catch {}
+
+        if (!repo) repo = detectRepo("");
+
+        if (repo) {
+          try {
+            const apiRes = await fetch("https://api.github.com/repos/" + repo + "/releases/latest", {
+              headers: { Accept: "application/vnd.github+json" },
+              cache: "no-store",
+            });
+            if (apiRes.ok) {
+              const json = await apiRes.json();
+              if (!json.draft && !json.prerelease && !isNonProd(json.tag_name)) {
+                const apk = (json.assets || []).find((a) =>
+                  String(a.name || "").toLowerCase().endsWith(".apk")
+                );
+                target = (apk && apk.browser_download_url) || json.html_url || target;
+                tagLabel = json.tag_name || tagLabel;
+              }
+            }
+          } catch {}
+          if (!target) {
+            target = "https://github.com/" + repo + "/releases/latest";
+          }
+        }
+
+        const titleEl = document.getElementById("dl-title");
+        const subEl = document.getElementById("dl-sub");
+        const btnEl = document.getElementById("dl-button");
+
+        if (target) {
+          titleEl.textContent = "Downloading " + tagLabel + "…";
+          subEl.textContent = "Redirecting directly to the latest verified CampusVault release.";
+          btnEl.textContent = "Download " + tagLabel + " Now";
+          btnEl.setAttribute("href", target);
+          window.location.replace(target);
+        } else {
+          titleEl.textContent = "Ready to download";
+          subEl.textContent = "Open the CampusVault download page to grab the latest release.";
+        }
+      })();
+    </script>
+  </body>
+</html>

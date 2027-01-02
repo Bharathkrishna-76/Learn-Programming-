@@ -55,6 +55,22 @@ sealed interface ApkDownloadState {
     data class Error(val message: String) : ApkDownloadState
 }
 
+data class AppShareLinks(
+    val repoSlug: String,
+    val pagesUrl: String,
+    val downloadPageUrl: String,
+    val releasePageUrl: String,
+    val directApkUrl: String,
+    val latestVersionLabel: String,
+    val inviteMessage: String,
+) {
+    val isConfigured: Boolean
+        get() = repoSlug.isNotBlank() && pagesUrl.isNotBlank()
+
+    val primaryShareUrl: String
+        get() = pagesUrl.ifBlank { releasePageUrl }
+}
+
 class UpdateRepository(private val context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -69,10 +85,24 @@ class UpdateRepository(private val context: Context) {
     fun getConfiguredRepo(): String {
         val baked = normalizeRepoSlug(BuildConfig.GITHUB_REPOSITORY)
         if (baked.isNotBlank()) return baked
-        return prefs.getString(KEY_GITHUB_REPO, "").orEmpty().trim()
+        return normalizeRepoSlug(prefs.getString(KEY_GITHUB_REPO, "").orEmpty())
+    }
+
+    fun setConfiguredRepo(repoSlug: String) {
+        val normalized = normalizeRepoSlug(repoSlug)
+        prefs.edit().putString(KEY_GITHUB_REPO, normalized).apply()
     }
 
     fun currentVersionName(): String = BuildConfig.VERSION_NAME
+
+    fun buildShareLinks(
+        repoSlug: String = getConfiguredRepo(),
+        latestRelease: AppReleaseInfo? = null,
+    ): AppShareLinks = buildShareLinksForRepo(
+        repoSlug = repoSlug,
+        currentVersion = currentVersionName(),
+        latestRelease = latestRelease,
+    )
 
     suspend fun checkLatestRelease(repoSlug: String = getConfiguredRepo()): Result<AppReleaseInfo> =
         withContext(Dispatchers.IO) {
@@ -103,9 +133,28 @@ class UpdateRepository(private val context: Context) {
                     }
 
                     val json = JSONObject(body)
+                    val isDraft = json.optBoolean("draft", false)
+                    val isPrerelease = json.optBoolean("prerelease", false)
                     val tag = json.optString("tag_name").trim()
                     if (tag.isBlank()) {
                         return@withContext Result.failure(IOException("Latest release has no version tag."))
+                    }
+                    val lowerTag = tag.lowercase()
+                    val isNonProductionTag = lowerTag.contains("-demo") ||
+                        lowerTag.contains("-alpha") ||
+                        lowerTag.contains("-beta") ||
+                        lowerTag.contains("-rc")
+                    if (isDraft || isPrerelease || isNonProductionTag) {
+                        return@withContext Result.success(
+                            AppReleaseInfo(
+                                tagName = tag,
+                                title = json.optString("name").trim().ifBlank { "CampusVault $tag" },
+                                releaseNotes = "",
+                                apkDownloadUrl = "",
+                                htmlUrl = "",
+                                isNewerThanInstalled = false,
+                            )
+                        )
                     }
                     val title = json.optString("name").trim().ifBlank { "CampusVault $tag" }
                     val notes = json.optString("body").trim()
@@ -295,6 +344,94 @@ class UpdateRepository(private val context: Context) {
                 .removePrefix("github.com/")
                 .removeSuffix(".git")
                 .trim('/')
+        }
+
+        fun isValidRepoSlug(raw: String): Boolean {
+            val normalized = normalizeRepoSlug(raw)
+            return Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(normalized)
+        }
+
+        fun pagesUrlForRepo(repoSlug: String): String {
+            val normalized = normalizeRepoSlug(repoSlug)
+            if (!isValidRepoSlug(normalized)) return ""
+            val (owner, repo) = normalized.split("/", limit = 2)
+            val lowerOwner = owner.lowercase()
+            return if (repo.equals("$owner.github.io", ignoreCase = true)) {
+                "https://$lowerOwner.github.io/"
+            } else {
+                "https://$lowerOwner.github.io/$repo/"
+            }
+        }
+
+        fun downloadPageUrlForRepo(repoSlug: String): String {
+            val pages = pagesUrlForRepo(repoSlug)
+            return if (pages.isBlank()) "" else "${pages}download.html"
+        }
+
+        fun latestReleasePageUrlForRepo(repoSlug: String): String {
+            val normalized = normalizeRepoSlug(repoSlug)
+            return if (isValidRepoSlug(normalized)) {
+                "https://github.com/$normalized/releases/latest"
+            } else {
+                ""
+            }
+        }
+
+        fun buildShareLinksForRepo(
+            repoSlug: String,
+            currentVersion: String,
+            latestRelease: AppReleaseInfo? = null,
+        ): AppShareLinks {
+            val normalized = normalizeRepoSlug(repoSlug)
+            val pagesUrl = pagesUrlForRepo(normalized)
+            val downloadPageUrl = downloadPageUrlForRepo(normalized)
+            val releasePageUrl = latestRelease?.htmlUrl?.takeIf { it.isNotBlank() }
+                ?: latestReleasePageUrlForRepo(normalized)
+            val directApkUrl = latestRelease?.apkDownloadUrl.orEmpty()
+            val versionTag = latestRelease?.tagName?.takeIf { it.isNotBlank() }
+                ?: "v${currentVersion.removePrefix("v").removePrefix("V")}"
+
+            val inviteMessage = if (pagesUrl.isNotBlank()) {
+                buildString {
+                    append("Join CampusVault ($versionTag) — curated study notes, organized folders, and instant updates!\n\n")
+                    append("Latest Release & Features:\n")
+                    append(pagesUrl)
+                    append("\n\nDirect Download (always newest APK):\n")
+                    append(downloadPageUrl.ifBlank { directApkUrl.ifBlank { releasePageUrl } })
+                }
+            } else {
+                "Join CampusVault ($versionTag) — curated study notes, organized folders, and instant updates!"
+            }
+
+            return AppShareLinks(
+                repoSlug = if (isValidRepoSlug(normalized)) normalized else "",
+                pagesUrl = pagesUrl,
+                downloadPageUrl = downloadPageUrl,
+                releasePageUrl = releasePageUrl,
+                directApkUrl = directApkUrl,
+                latestVersionLabel = versionTag,
+                inviteMessage = inviteMessage,
+            )
+        }
+
+        fun shareInvite(context: Context, links: AppShareLinks) {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Invite to CampusVault (${links.latestVersionLabel})")
+                putExtra(Intent.EXTRA_TEXT, links.inviteMessage)
+            }
+            val chooser = Intent.createChooser(shareIntent, "Share & Invite to CampusVault").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(chooser)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    e.localizedMessage ?: "No app available to share invite.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
         }
 
         fun isVersionNewer(remoteTag: String, localVersion: String): Boolean {

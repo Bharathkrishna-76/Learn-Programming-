@@ -1,6 +1,11 @@
 package com.example.ui.navigation
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +50,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -82,11 +88,13 @@ import com.example.auth.findActivity
 import com.example.auth.requestDriveAuthorization
 import com.example.auth.signOut
 import com.example.data.ApkDownloadState
+import com.example.data.AppReleaseInfo
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
 import com.example.data.NetworkMonitor
 import com.example.data.NetworkQuality
 import com.example.data.StudyDocument
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.data.UiState
 import com.example.data.UpdateCheckState
@@ -134,12 +142,20 @@ private enum class MainTab(
 
 private sealed interface ActiveOverlay {
     data object None : ActiveOverlay
-    data class SubjectDocs(val subject: StudySubject) : ActiveOverlay
-    data class Viewer(val document: StudyDocument, val returnToSubject: StudySubject?) : ActiveOverlay
+    data class SubjectDocs(
+        val subject: StudySubject,
+        val activeFolder: StudyFolder? = null,
+    ) : ActiveOverlay
+    data class Viewer(
+        val document: StudyDocument,
+        val returnToSubject: StudySubject?,
+        val returnToFolder: StudyFolder? = null,
+    ) : ActiveOverlay
     data class Upload(
         val preselectedSubject: StudySubject?,
         val editingDoc: StudyDocument?,
         val returnToSubject: StudySubject?,
+        val returnToFolder: StudyFolder? = null,
     ) : ActiveOverlay
     data object EditStudentDetails : ActiveOverlay
     data object ViewTerms : ActiveOverlay
@@ -154,7 +170,9 @@ fun CampusVaultApp() {
     val lifecycleOwner = LocalLifecycleOwner.current
     val updateRepository = remember(context) { UpdateRepository(context) }
     val networkMonitor = remember(context) { NetworkMonitor(context) }
-    val configuredRepo = remember(updateRepository) { updateRepository.getConfiguredRepo() }
+    var configuredRepo by remember(updateRepository) {
+        mutableStateOf(updateRepository.getConfiguredRepo())
+    }
 
     val networkQuality by networkMonitor.observeNetworkQuality()
         .collectAsStateWithLifecycle(initialValue = NetworkQuality.ONLINE)
@@ -162,6 +180,7 @@ fun CampusVaultApp() {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isVerifiedAdmin by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var latestKnownRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
     var apkDownloadState by remember(updateRepository) {
         mutableStateOf<ApkDownloadState>(
             updateRepository.getReadyToInstallUpdate() ?: ApkDownloadState.Idle
@@ -194,6 +213,9 @@ fun CampusVaultApp() {
             updateState = UpdateCheckState.Checking
             val result = updateRepository.checkLatestRelease(configuredRepo)
             result.onSuccess { info ->
+                if (info.apkDownloadUrl.isNotBlank() || info.htmlUrl.isNotBlank()) {
+                    latestKnownRelease = info
+                }
                 updateState = if (info.isNewerThanInstalled) {
                     UpdateCheckState.UpdateAvailable(info)
                 } else {
@@ -260,8 +282,16 @@ fun CampusVaultApp() {
                     currentVersion = updateRepository.currentVersionName(),
                     configuredGithubRepo = configuredRepo,
                     updateState = updateState,
+                    latestKnownRelease = latestKnownRelease,
                     apkDownloadState = apkDownloadState,
                     onCheckForUpdates = { triggerUpdateCheck(silentIfUpToDate = false) },
+                    onSaveGithubRepo = { rawSlug ->
+                        val normalized = UpdateRepository.normalizeRepoSlug(rawSlug)
+                        updateRepository.setConfiguredRepo(normalized)
+                        configuredRepo = normalized
+                        latestKnownRelease = null
+                        updateState = UpdateCheckState.Idle
+                    },
                     onDownloadUpdate = { url ->
                         val tag = (updateState as? UpdateCheckState.UpdateAvailable)?.release?.tagName
                             ?: "latest"
@@ -457,8 +487,10 @@ private fun AuthenticatedShell(
     currentVersion: String,
     configuredGithubRepo: String,
     updateState: UpdateCheckState,
+    latestKnownRelease: AppReleaseInfo?,
     apkDownloadState: ApkDownloadState,
     onCheckForUpdates: () -> Unit,
+    onSaveGithubRepo: (String) -> Unit,
     onDownloadUpdate: (String) -> Unit,
     onInstallDownloadedApk: (java.io.File) -> Unit,
     onInstallLater: () -> Unit,
@@ -514,11 +546,55 @@ private fun AuthenticatedShell(
 
     var currentTab by remember { mutableStateOf(MainTab.SUBJECTS) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
-    var docPendingDelete by remember { mutableStateOf<StudyDocument?>(null) }
-    var docPendingGlobalMove by remember { mutableStateOf<StudyDocument?>(null) }
+    var docsPendingDelete by remember { mutableStateOf<List<StudyDocument>>(emptyList()) }
+    var docsPendingGlobalMove by remember { mutableStateOf<List<StudyDocument>>(emptyList()) }
     var pendingDriveAction by remember { mutableStateOf<((String?) -> Unit)?>(null) }
     var greetingPopupDismissed by remember(uid) { mutableStateOf(false) }
     var showFeedbackDialog by remember(uid) { mutableStateOf(false) }
+    var showRepoConfigDialog by remember(uid) { mutableStateOf(false) }
+    var repoSlugInput by remember(configuredGithubRepo) { mutableStateOf(configuredGithubRepo) }
+
+    val shareLinks = remember(configuredGithubRepo, currentVersion, latestKnownRelease) {
+        UpdateRepository.buildShareLinksForRepo(
+            repoSlug = configuredGithubRepo,
+            currentVersion = currentVersion,
+            latestRelease = latestKnownRelease,
+        )
+    }
+
+    fun handleShareInvite() {
+        UpdateRepository.shareInvite(context, shareLinks)
+    }
+
+    fun handleCopyInviteLink() {
+        val targetUrl = shareLinks.primaryShareUrl
+        if (targetUrl.isBlank()) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Link a GitHub repository first to generate invite URLs.")
+            }
+            return
+        }
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("CampusVault Invite Link", targetUrl))
+        scope.launch {
+            snackbarHostState.showSnackbar("Synced download link copied! Always points to latest release.")
+        }
+    }
+
+    fun handleOpenDownloadPage() {
+        val targetUrl = shareLinks.pagesUrl.ifBlank { shareLinks.releasePageUrl }
+        if (targetUrl.isBlank()) return
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(viewIntent)
+        } catch (e: Exception) {
+            scope.launch {
+                snackbarHostState.showSnackbar(e.localizedMessage ?: "No browser available to open link.")
+            }
+        }
+    }
 
     val inMaintenance = !isAdmin && portalConfig.maintenanceMode
 
@@ -661,29 +737,49 @@ private fun AuthenticatedShell(
                 subject = active.subject,
                 documents = subjectDocs,
                 folders = subjectFolders,
+                initialFolder = active.activeFolder,
+                onActiveFolderChange = { folder ->
+                    overlay = active.copy(activeFolder = folder)
+                },
                 isAdmin = isAdmin,
                 onBack = { overlay = ActiveOverlay.None },
                 onOpenDocument = { doc ->
                     catalogViewModel.recordDocumentOpened(doc.id)
-                    overlay = ActiveOverlay.Viewer(doc, returnToSubject = active.subject)
+                    overlay = ActiveOverlay.Viewer(
+                        document = doc,
+                        returnToSubject = active.subject,
+                        returnToFolder = active.activeFolder,
+                    )
                 },
                 onUploadToSubject = { subject, folder ->
                     uploadViewModel.initForNew(subject, folder)
-                    overlay = ActiveOverlay.Upload(subject, editingDoc = null, returnToSubject = active.subject)
+                    overlay = ActiveOverlay.Upload(
+                        preselectedSubject = subject,
+                        editingDoc = null,
+                        returnToSubject = active.subject,
+                        returnToFolder = folder ?: active.activeFolder,
+                    )
                 },
                 onEditDocument = { doc ->
                     uploadViewModel.initForEdit(doc, allSubjects, allFolders)
-                    overlay = ActiveOverlay.Upload(active.subject, editingDoc = doc, returnToSubject = active.subject)
+                    overlay = ActiveOverlay.Upload(
+                        preselectedSubject = active.subject,
+                        editingDoc = doc,
+                        returnToSubject = active.subject,
+                        returnToFolder = active.activeFolder,
+                    )
                 },
                 onToggleVisibility = catalogViewModel::toggleVisibility,
-                onDeleteDocument = { docPendingDelete = it },
+                onDeleteDocument = { docsPendingDelete = listOf(it) },
                 onCreateFolder = catalogViewModel::createFolder,
                 clipboardItem = fileClipboard,
                 organizingLabel = organizingLabel,
                 allSubjects = allSubjects,
                 allFolders = allFolders,
-                onCopyDocument = catalogViewModel::copyToClipboard,
-                onCutDocument = catalogViewModel::cutToClipboard,
+                onCopyDocument = { doc -> catalogViewModel.copyToClipboard(doc) },
+                onCutDocument = { doc -> catalogViewModel.cutToClipboard(doc) },
+                onCopyDocuments = { docs -> catalogViewModel.copyToClipboard(docs) },
+                onCutDocuments = { docs -> catalogViewModel.cutToClipboard(docs) },
                 onClearClipboard = catalogViewModel::clearClipboard,
                 onPasteClipboard = { destSubject, destFolder ->
                     runWithDriveToken { token ->
@@ -695,6 +791,13 @@ private fun AuthenticatedShell(
                         catalogViewModel.moveDocument(doc, destSubject, destFolder, token)
                     }
                 },
+                onMoveDocuments = { docs, destSubject, destFolder ->
+                    runWithDriveToken { token ->
+                        catalogViewModel.moveDocuments(docs, destSubject, destFolder, token)
+                    }
+                },
+                onSetVisibilityBulk = catalogViewModel::setDocumentsVisibility,
+                onDeleteDocuments = { docs -> docsPendingDelete = docs },
             )
         }
         is ActiveOverlay.Viewer -> {
@@ -705,7 +808,11 @@ private fun AuthenticatedShell(
                 isAdmin = isAdmin,
                 onBack = {
                     val backSubject = active.returnToSubject
-                    overlay = if (backSubject != null) ActiveOverlay.SubjectDocs(backSubject) else ActiveOverlay.None
+                    overlay = if (backSubject != null) {
+                        ActiveOverlay.SubjectDocs(backSubject, activeFolder = active.returnToFolder)
+                    } else {
+                        ActiveOverlay.None
+                    }
                 },
             )
         }
@@ -718,11 +825,19 @@ private fun AuthenticatedShell(
                 onDriveAuthorized = { catalogViewModel.markDriveConnected(true) },
                 onBack = {
                     val backSubject = active.returnToSubject
-                    overlay = if (backSubject != null) ActiveOverlay.SubjectDocs(backSubject) else ActiveOverlay.None
+                    overlay = if (backSubject != null) {
+                        ActiveOverlay.SubjectDocs(backSubject, activeFolder = active.returnToFolder)
+                    } else {
+                        ActiveOverlay.None
+                    }
                 },
                 onCompleted = { msg ->
                     val backSubject = active.returnToSubject
-                    overlay = if (backSubject != null) ActiveOverlay.SubjectDocs(backSubject) else ActiveOverlay.None
+                    overlay = if (backSubject != null) {
+                        ActiveOverlay.SubjectDocs(backSubject, activeFolder = active.returnToFolder)
+                    } else {
+                        ActiveOverlay.None
+                    }
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
             )
@@ -865,6 +980,7 @@ private fun AuthenticatedShell(
                                     onRetry = { catalogViewModel.updateHomeSearch(homeSearch) },
                                     portalConfig = portalConfig,
                                     onFeedbackClick = { showFeedbackDialog = true },
+                                    onShareInviteClick = { handleShareInvite() },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -884,10 +1000,15 @@ private fun AuthenticatedShell(
                                         overlay = ActiveOverlay.Upload(null, editingDoc = doc, returnToSubject = null)
                                     },
                                     onToggleVisibility = catalogViewModel::toggleVisibility,
-                                    onDeleteDocument = { docPendingDelete = it },
-                                    onCopyDocument = catalogViewModel::copyToClipboard,
-                                    onCutDocument = catalogViewModel::cutToClipboard,
-                                    onRequestMove = { docPendingGlobalMove = it },
+                                    onDeleteDocument = { docsPendingDelete = listOf(it) },
+                                    onCopyDocument = { doc -> catalogViewModel.copyToClipboard(doc) },
+                                    onCutDocument = { doc -> catalogViewModel.cutToClipboard(doc) },
+                                    onRequestMove = { docsPendingGlobalMove = listOf(it) },
+                                    onCopyDocuments = { docs -> catalogViewModel.copyToClipboard(docs) },
+                                    onCutDocuments = { docs -> catalogViewModel.cutToClipboard(docs) },
+                                    onRequestMoveBulk = { docs -> docsPendingGlobalMove = docs },
+                                    onSetVisibilityBulk = catalogViewModel::setDocumentsVisibility,
+                                    onDeleteDocuments = { docs -> docsPendingDelete = docs },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -941,6 +1062,14 @@ private fun AuthenticatedShell(
                                     onOpenFeedback = { showFeedbackDialog = true },
                                     openFeedbackCount = feedbackMessages.count { it.status == "open" },
                                     onOpenFeedbackInbox = { overlay = ActiveOverlay.AdminFeedbackInbox },
+                                    syncedVersionLabel = shareLinks.latestVersionLabel,
+                                    onShareInvite = { handleShareInvite() },
+                                    onCopyInviteLink = { handleCopyInviteLink() },
+                                    onOpenDownloadPage = { handleOpenDownloadPage() },
+                                    onConfigureGithubRepo = {
+                                        repoSlugInput = configuredGithubRepo
+                                        showRepoConfigDialog = true
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -949,6 +1078,68 @@ private fun AuthenticatedShell(
                 }
             }
         }
+    }
+
+    if (showRepoConfigDialog && isAdmin) {
+        val validSlug = UpdateRepository.isValidRepoSlug(repoSlugInput)
+        AlertDialog(
+            onDismissRequest = { showRepoConfigDialog = false },
+            title = { Text("Link GitHub Repository") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Enter owner/repo (for example: yourname/CampusVault). GitHub Actions APK builds fill this in automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = repoSlugInput,
+                        onValueChange = { repoSlugInput = it.trim() },
+                        label = { Text("GitHub repository") },
+                        placeholder = { Text("owner/repository") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("repo_slug_input"),
+                    )
+                    if (repoSlugInput.isNotBlank() && validSlug) {
+                        val previewPages = UpdateRepository.pagesUrlForRepo(repoSlugInput)
+                        Text(
+                            text = "Pages: $previewPages",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CobaltPrimary,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val cleaned = UpdateRepository.normalizeRepoSlug(repoSlugInput)
+                        onSaveGithubRepo(cleaned)
+                        showRepoConfigDialog = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Synced with $cleaned")
+                        }
+                    },
+                    enabled = validSlug,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("save_repo_slug_button"),
+                ) {
+                    Text("Save & Sync")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRepoConfigDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 
     if (showFeedbackDialog && !isAdmin) {
@@ -1018,51 +1209,59 @@ private fun AuthenticatedShell(
         )
     }
 
-    val globalMoveDoc = docPendingGlobalMove
-    if (globalMoveDoc != null) {
+    if (docsPendingGlobalMove.isNotEmpty()) {
+        val globalMoveDocs = docsPendingGlobalMove
         MoveDocumentDialog(
-            document = globalMoveDoc,
+            documents = globalMoveDocs,
             subjects = allSubjects,
             folders = allFolders,
-            onDismiss = { docPendingGlobalMove = null },
+            onDismiss = { docsPendingGlobalMove = emptyList() },
             onConfirmMove = { destSubject, destFolder ->
-                docPendingGlobalMove = null
+                docsPendingGlobalMove = emptyList()
                 runWithDriveToken { token ->
-                    catalogViewModel.moveDocument(globalMoveDoc, destSubject, destFolder, token)
+                    catalogViewModel.moveDocuments(globalMoveDocs, destSubject, destFolder, token)
                 }
             },
         )
     }
 
-    val pendingDelete = docPendingDelete
-    if (pendingDelete != null) {
+    if (docsPendingDelete.isNotEmpty()) {
+        val pendingDeleteList = docsPendingDelete
+        val count = pendingDeleteList.size
         AlertDialog(
-            onDismissRequest = { docPendingDelete = null },
-            title = { Text("Delete material?") },
+            onDismissRequest = { docsPendingDelete = emptyList() },
+            title = {
+                Text(if (count == 1) "Delete material?" else "Delete $count materials?")
+            },
             text = {
-                Text("Remove \"${pendingDelete.title}\" from CampusVault? If Google Drive is connected, the Drive file will be moved to trash.")
+                Text(
+                    if (count == 1) {
+                        "Remove \"${pendingDeleteList.first().title}\" from CampusVault? If Google Drive is connected, the Drive file will be moved to trash."
+                    } else {
+                        "Remove $count selected materials from CampusVault? If Google Drive is connected, their Drive files will be moved to trash."
+                    }
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val doc = pendingDelete
-                        docPendingDelete = null
-                        if (doc.driveFileId.isNotBlank()) {
+                        docsPendingDelete = emptyList()
+                        if (pendingDeleteList.any { it.driveFileId.isNotBlank() }) {
                             runWithDriveToken { token ->
-                                catalogViewModel.deleteDocument(doc, token)
+                                catalogViewModel.deleteDocuments(pendingDeleteList, token)
                             }
                         } else {
-                            catalogViewModel.deleteDocument(doc, null)
+                            catalogViewModel.deleteDocuments(pendingDeleteList, null)
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Delete")
+                    Text(if (count == 1) "Delete" else "Delete $count")
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { docPendingDelete = null },
+                    onClick = { docsPendingDelete = emptyList() },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Cancel")

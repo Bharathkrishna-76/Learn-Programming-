@@ -1248,6 +1248,187 @@ class ResponsiveUiTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun subjectDocumentsScreen_multiSelectMode_320dp_showsFloatingActionBar() {
+        val docs = sampleDocuments()
+        val subject = sampleSubjects().first()
+        composeRule.setContent {
+            CampusVaultTheme {
+                SubjectDocumentsScreen(
+                    subject = subject,
+                    documents = docs,
+                    folders = emptyList(),
+                    isAdmin = true,
+                    onBack = {},
+                    onOpenDocument = {},
+                    onUploadToSubject = { _, _ -> },
+                    onEditDocument = {},
+                    onToggleVisibility = {},
+                    onDeleteDocument = {},
+                    onCopyDocuments = {},
+                    onCutDocuments = {},
+                    onMoveDocuments = { _, _, _ -> },
+                    onSetVisibilityBulk = { _, _ -> },
+                    onDeleteDocuments = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("toggle_multi_select_button"),
+            "Select toggle button",
+            lazyScrollTag = "toggle_multi_select_button",
+            minTouchTargetDp = 48f,
+        )
+        composeRule.onNodeWithTag("toggle_multi_select_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("document_card_doc_1").performClick()
+        composeRule.waitForIdle()
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("multi_select_action_bar"),
+            "Floating multi-select action bar",
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("multi_select_all_button"),
+            "Multi-select All button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("multi_select_close_button"),
+            "Multi-select Close button",
+            minTouchTargetDp = 48f,
+        )
+        listOf(
+            "multi_copy_button",
+            "multi_cut_button",
+            "multi_move_button",
+            "multi_visibility_button",
+            "multi_delete_button",
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo()
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag(tag),
+                "Action button $tag",
+                minTouchTargetDp = 48f,
+            )
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun shareInvite_adminAndStudent_320dp_allControlsAccessible() {
+        composeRule.setContent {
+            CampusVaultTheme {
+                ProfileScreen(
+                    displayName = "Aarav Sharma",
+                    email = "aarav.sharma@college.edu",
+                    photoUrl = null,
+                    isAdmin = false,
+                    driveConnected = false,
+                    subjectCount = 6,
+                    documentCount = 18,
+                    currentVersion = "1.0.5",
+                    configuredGithubRepo = "Bharathkrishna/Learn-Programming-",
+                    syncedVersionLabel = "v1.0.6",
+                    updateState = UpdateCheckState.Idle,
+                    onCheckForUpdates = {},
+                    onDownloadUpdate = {},
+                    onConnectDrive = {},
+                    onSignOut = {},
+                    onShareInvite = {},
+                    onCopyInviteLink = {},
+                    onOpenDownloadPage = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("share_invite_button"),
+            "Share App & Invite button",
+            lazyScrollTag = "share_invite_button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("copy_invite_link_button"),
+            "Copy Download Link button",
+            lazyScrollTag = "copy_invite_link_button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("open_download_page_button"),
+            "Open Download Page button",
+            lazyScrollTag = "open_download_page_button",
+            minTouchTargetDp = 48f,
+        )
+
+        val links = com.example.data.UpdateRepository.buildShareLinksForRepo(
+            repoSlug = "https://github.com/Bharathkrishna/Learn-Programming-.git",
+            currentVersion = "1.0.5",
+            latestRelease = AppReleaseInfo(
+                tagName = "v1.0.6",
+                title = "CampusVault v1.0.6",
+                releaseNotes = "New features",
+                apkDownloadUrl = "https://github.com/Bharathkrishna/Learn-Programming-/releases/download/v1.0.6/app.apk",
+                htmlUrl = "https://github.com/Bharathkrishna/Learn-Programming-/releases/tag/v1.0.6",
+                isNewerThanInstalled = true,
+            ),
+        )
+        org.junit.Assert.assertEquals(
+            "https://bharathkrishna.github.io/Learn-Programming-/",
+            links.pagesUrl,
+        )
+        org.junit.Assert.assertEquals(
+            "https://bharathkrishna.github.io/Learn-Programming-/download.html",
+            links.downloadPageUrl,
+        )
+        assertTrue(links.inviteMessage.contains(links.pagesUrl))
+        assertTrue(links.inviteMessage.contains(links.downloadPageUrl))
+        org.junit.Assert.assertEquals(
+            "https://octocat.github.io/",
+            com.example.data.UpdateRepository.pagesUrlForRepo("octocat/octocat.github.io"),
+        )
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun subjectsHomeScreen_shareInviteIcon_320dp_largeFont_fitsCleanly() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.8f)
+            ) {
+                CampusVaultTheme {
+                    SubjectsHomeScreen(
+                        displayName = "Aarav Sharma",
+                        isAdmin = false,
+                        searchQuery = "",
+                        onSearchChange = {},
+                        subjectCardsState = UiState.Success(sampleCards()),
+                        onSubjectClick = {},
+                        onUploadClick = {},
+                        onRetry = {},
+                        onFeedbackClick = {},
+                        onShareInviteClick = {},
+                    )
+                }
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("home_share_invite_button"),
+            "Home Share & Invite button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("home_feedback_button"),
+            "Home Feedback button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithText("Pick a subject"),
+            "Home headline at 1.8x fontScale",
+        )
+    }
+
+    @Test
     @Config(sdk = [36])
     fun mainActivity_enablesFlagSecureToDisableScreenshots() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
