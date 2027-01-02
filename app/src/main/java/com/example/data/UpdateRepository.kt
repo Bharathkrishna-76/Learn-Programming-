@@ -149,6 +149,7 @@ class UpdateRepository(private val context: Context) {
                         for (i in 0 until array.length()) {
                             val json = array.optJSONObject(i) ?: continue
                             val parsed = parseReleaseJson(json, normalized) ?: continue
+                            if (parsed.apkDownloadUrl.isBlank()) continue
                             if (!parsed.isDemo) {
                                 val currentProd = bestProd
                                 if (currentProd == null || compareReleases(parsed, currentProd) > 0) {

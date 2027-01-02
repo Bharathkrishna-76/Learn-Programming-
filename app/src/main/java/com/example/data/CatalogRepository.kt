@@ -115,10 +115,12 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         emitAll(
             query.snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(
-                        StudyDocument::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
-                    ).sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    DocumentOrdering.sortDocuments(
+                        snapshot.toObjects(
+                            StudyDocument::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                        )
+                    )
                 }
                 .catch { error ->
                     val firestoreError = extractFirestoreError(error)

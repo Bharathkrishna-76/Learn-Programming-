@@ -1487,6 +1487,38 @@ class ResponsiveUiTest {
 
     @Test
     @Config(sdk = [36])
+    fun documentOrdering_sortsBySerialNumberThenFifo() {
+        val t1 = com.google.firebase.Timestamp(1_700_000_010L, 0)
+        val t2 = com.google.firebase.Timestamp(1_700_000_020L, 0)
+        val t3 = com.google.firebase.Timestamp(1_700_000_030L, 0)
+
+        val docs = listOf(
+            StudyDocument(id = "d_extra2", title = "Quick Cheat Sheet", fileName = "sheet.pdf", createdAt = t3),
+            StudyDocument(id = "d_10", title = "Day 10 Functions", fileName = "day10.pdf", createdAt = t1),
+            StudyDocument(id = "d_pending", title = "Bonus Reference", fileName = "bonus.pdf", createdAt = null),
+            StudyDocument(id = "d_1_10", title = "Lecture 1.10 Advanced", fileName = "l1_10.pdf", createdAt = t1),
+            StudyDocument(id = "d_2", title = "Day 2 Variables", fileName = "day2.pdf", createdAt = t3),
+            StudyDocument(id = "d_extra1", title = "Course Syllabus", fileName = "syllabus.pdf", createdAt = t1),
+            StudyDocument(id = "d_1_2", title = "Lecture 1.2 Loops", fileName = "l1_2.pdf", createdAt = t2),
+            StudyDocument(id = "d_1", title = "Day 01 Introduction", fileName = "day01.pdf", createdAt = t2),
+        )
+
+        val sortedIds = com.example.data.DocumentOrdering.sortDocuments(docs).map { it.id }
+        org.junit.Assert.assertEquals(
+            listOf("d_1", "d_1_2", "d_1_10", "d_2", "d_10", "d_extra1", "d_extra2", "d_pending"),
+            sortedIds,
+        )
+
+        val picked = listOf("Day10_OOP.pdf", "Day02_Types.pdf", "Day01_Intro.pdf", "Extra_Z.pdf", "Extra_A.pdf")
+        val sortedPicked = com.example.data.DocumentOrdering.sortBySerialLabel(picked) { it }
+        org.junit.Assert.assertEquals(
+            listOf("Day01_Intro.pdf", "Day02_Types.pdf", "Day10_OOP.pdf", "Extra_Z.pdf", "Extra_A.pdf"),
+            sortedPicked,
+        )
+    }
+
+    @Test
+    @Config(sdk = [36])
     fun mainActivity_enablesFlagSecureToDisableScreenshots() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()

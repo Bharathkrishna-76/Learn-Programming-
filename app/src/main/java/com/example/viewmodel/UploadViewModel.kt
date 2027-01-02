@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppConfig
 import com.example.data.CatalogRepository
+import com.example.data.DocumentOrdering
 import com.example.data.DriveRepository
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
@@ -162,7 +163,9 @@ class UploadViewModel(
     fun onFilesPicked(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val resolved = uris.map { uri -> resolvePendingFile(context, uri) }
+            val resolved = DocumentOrdering.sortBySerialLabel(
+                uris.map { uri -> resolvePendingFile(context, uri) }
+            ) { pending -> pending.effectiveTitle.ifBlank { pending.originalFileName } }
             _uiState.update { state ->
                 val existingByUri = state.selectedFiles.associateBy { it.uri.toString() }
                 val merged = state.selectedFiles.toMutableList()

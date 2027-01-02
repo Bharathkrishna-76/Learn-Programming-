@@ -189,6 +189,7 @@ fun CampusVaultApp() {
         )
     }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var updateCheckJob by remember { mutableStateOf<Job?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var lastCheckMs by remember { mutableLongStateOf(0L) }
 
@@ -213,9 +214,12 @@ fun CampusVaultApp() {
             }
             return
         }
-        if (!force && updateState is UpdateCheckState.Checking) return
+        if (!force && updateCheckJob?.isActive == true) return
+        if (force) {
+            updateCheckJob?.cancel()
+        }
         lastCheckMs = System.currentTimeMillis()
-        scope.launch {
+        updateCheckJob = scope.launch {
             updateState = UpdateCheckState.Checking
             val result = updateRepository.checkLatestRelease(
                 repoSlug = configuredRepo,

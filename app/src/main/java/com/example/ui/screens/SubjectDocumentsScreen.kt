@@ -89,6 +89,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AppConfig
+import com.example.data.DocumentOrdering
 import com.example.data.FileClipboardAction
 import com.example.data.FileClipboardItem
 import com.example.data.StudyDocument
@@ -194,13 +195,14 @@ fun SubjectDocumentsScreen(
             documents.filter { it.folderId.isBlank() }
         }
 
-        if (q.isEmpty()) scoped
+        val filtered = if (q.isEmpty()) scoped
         else scoped.filter {
             it.title.lowercase().contains(q) ||
                 it.description.lowercase().contains(q) ||
                 it.fileName.lowercase().contains(q) ||
                 it.folderName.lowercase().contains(q)
         }
+        DocumentOrdering.sortDocuments(filtered)
     }
 
     val headerCount = if (activeFolder != null) {

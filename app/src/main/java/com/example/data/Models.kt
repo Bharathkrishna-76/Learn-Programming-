@@ -316,3 +316,80 @@ object StarterSubjects {
         return combined.take(128)
     }
 }
+
+object DocumentOrdering {
+    private val NUMBER_REGEX = Regex("\\d+")
+    private val TOKEN_REGEX = Regex("\\d+|\\D+")
+
+    fun extractSerialNumbers(text: String): List<Long> {
+        if (text.isBlank()) return emptyList()
+        return NUMBER_REGEX.findAll(text)
+            .mapNotNull { it.value.trimStart('0').ifEmpty { "0" }.toLongOrNull() }
+            .toList()
+    }
+
+    fun compareSerialNumbers(a: List<Long>, b: List<Long>): Int {
+        if (a.isEmpty() && b.isEmpty()) return 0
+        if (a.isNotEmpty() && b.isEmpty()) return -1
+        if (a.isEmpty() && b.isNotEmpty()) return 1
+        val minSize = minOf(a.size, b.size)
+        for (i in 0 until minSize) {
+            val cmp = a[i].compareTo(b[i])
+            if (cmp != 0) return cmp
+        }
+        return a.size.compareTo(b.size)
+    }
+
+    fun compareNaturalText(a: String, b: String): Int {
+        val ta = TOKEN_REGEX.findAll(a.lowercase()).map { it.value }.toList()
+        val tb = TOKEN_REGEX.findAll(b.lowercase()).map { it.value }.toList()
+        val minSize = minOf(ta.size, tb.size)
+        for (i in 0 until minSize) {
+            val sa = ta[i]
+            val sb = tb[i]
+            val na = sa.toLongOrNull()
+            val nb = sb.toLongOrNull()
+            val cmp = if (na != null && nb != null) {
+                na.compareTo(nb)
+            } else {
+                sa.compareTo(sb)
+            }
+            if (cmp != 0) return cmp
+        }
+        return ta.size.compareTo(tb.size)
+    }
+
+    val documentComparator: Comparator<StudyDocument> = Comparator { a, b ->
+        val serialA = extractSerialNumbers(a.title).ifEmpty { extractSerialNumbers(a.fileName) }
+        val serialB = extractSerialNumbers(b.title).ifEmpty { extractSerialNumbers(b.fileName) }
+        val serialCmp = compareSerialNumbers(serialA, serialB)
+        if (serialCmp != 0) return@Comparator serialCmp
+
+        // FIFO: earliest uploaded first; pending serverTimestamp (0L) goes to the end
+        val timeA = a.createdAt?.toDate()?.time?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val timeB = b.createdAt?.toDate()?.time?.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val timeCmp = timeA.compareTo(timeB)
+        if (timeCmp != 0) return@Comparator timeCmp
+
+        val titleCmp = compareNaturalText(a.title, b.title)
+        if (titleCmp != 0) return@Comparator titleCmp
+
+        a.id.compareTo(b.id)
+    }
+
+    fun sortDocuments(documents: List<StudyDocument>): List<StudyDocument> {
+        return documents.sortedWith(documentComparator)
+    }
+
+    fun <T> sortBySerialLabel(items: List<T>, labelSelector: (T) -> String): List<T> {
+        return items.withIndex()
+            .sortedWith { left, right ->
+                val serialCmp = compareSerialNumbers(
+                    extractSerialNumbers(labelSelector(left.value)),
+                    extractSerialNumbers(labelSelector(right.value)),
+                )
+                if (serialCmp != 0) serialCmp else left.index.compareTo(right.index)
+            }
+            .map { it.value }
+    }
+}
