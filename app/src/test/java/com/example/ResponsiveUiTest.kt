@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.view.WindowManager
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -10,6 +11,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -27,17 +30,22 @@ import com.example.data.AppConfig
 import com.example.data.AppReleaseInfo
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
+import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
 import com.example.data.StudySubject
 import com.example.data.SubjectCardItem
 import com.example.data.UiState
 import com.example.data.UpdateCheckState
+import com.example.data.UserProfile
+import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.StudentRegistrationScreen
 import com.example.ui.screens.SubjectDocumentsScreen
 import com.example.ui.screens.SubjectsHomeScreen
+import com.example.ui.screens.TermsConditionsScreen
 import com.example.ui.screens.UploadScreen
 import com.example.ui.screens.ViewerScreen
 import com.example.ui.theme.CampusVaultTheme
@@ -52,6 +60,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
@@ -71,10 +80,15 @@ class ResponsiveUiTest {
         SUBJECT_DOCS_EMPTY,
         SEARCH,
         PROFILE,
+        PROFILE_STUDENT,
+        STUDENT_REG,
+        TERMS_GATE,
+        ADMIN_CUSTOMIZE,
         UPLOAD_FILE,
         UPLOAD_NOTE_NEW_SUBJECT,
         VIEWER_NOTES,
         VIEWER_CODE,
+        VIEWER_CODE_STUDENT,
         VIEWER_EXTERNAL,
         VIEWER_ERROR,
         AUTH,
@@ -264,6 +278,27 @@ class ResponsiveUiTest {
             description = "Memory hierarchy, pipelining, assembly labs & study guides",
         )
 
+        val samplePortalConfig = PortalConfig(
+            greetingTitle = "Midterm Prep Week",
+            greetingMessage = "Welcome! All updated lecture PDFs and study guides are live inside the secure reader.",
+            showGreetingPopup = true,
+            termsTitle = "CampusVault Student Terms",
+            termsContent = PortalConfig.DEFAULT_TERMS_CONTENT,
+            termsVersion = 2L,
+        )
+        val sampleStudentProfile = UserProfile(
+            id = "student_1",
+            userId = "student_1",
+            displayName = "Aarav Sharma",
+            fullName = "Aarav Sharma",
+            branch = "CSE",
+            email = "aarav.sharma@college.edu",
+            phoneNumber = "9876543210",
+            address = "Block B Hostel, Room 214, Bengaluru",
+            registrationCompleted = true,
+            acceptedTermsVersion = 2L,
+        )
+
         var activeScreen by mutableStateOf(TestScreen.HOME)
         var currentFontScale by mutableFloatStateOf(initialFontScale)
 
@@ -286,6 +321,7 @@ class ResponsiveUiTest {
                             onSubjectClick = {},
                             onUploadClick = {},
                             onRetry = {},
+                            portalConfig = samplePortalConfig,
                         )
                         TestScreen.SUBJECT_DOCS -> SubjectDocumentsScreen(
                             subject = subject,
@@ -335,6 +371,46 @@ class ResponsiveUiTest {
                             onDownloadUpdate = {},
                             onConnectDrive = {},
                             onSignOut = {},
+                            portalConfig = samplePortalConfig,
+                        )
+                        TestScreen.PROFILE_STUDENT -> ProfileScreen(
+                            displayName = "Aarav Sharma",
+                            email = "aarav.sharma@college.edu",
+                            photoUrl = null,
+                            isAdmin = false,
+                            driveConnected = false,
+                            subjectCount = 8,
+                            documentCount = 42,
+                            currentVersion = "2.3.1",
+                            configuredGithubRepo = "Bharathkrishna/Learn-Programming-",
+                            updateState = UpdateCheckState.Idle,
+                            onCheckForUpdates = {},
+                            onDownloadUpdate = {},
+                            onConnectDrive = {},
+                            onSignOut = {},
+                            userProfile = sampleStudentProfile,
+                            portalConfig = samplePortalConfig,
+                        )
+                        TestScreen.STUDENT_REG -> StudentRegistrationScreen(
+                            initialFullName = "Aarav Sharma",
+                            initialBranch = "CSE",
+                            initialEmail = "aarav.sharma@college.edu",
+                            initialPhoneNumber = "9876543210",
+                            initialAddress = "Hostel Block B",
+                            isEditingExisting = false,
+                            onSaveRegistration = { _, _, _, _, _ -> Result.success(Unit) },
+                            onSignOut = {},
+                        )
+                        TestScreen.TERMS_GATE -> TermsConditionsScreen(
+                            portalConfig = samplePortalConfig,
+                            requireAcceptance = true,
+                            onAcceptTerms = { Result.success(Unit) },
+                            onDeclineSignOut = {},
+                        )
+                        TestScreen.ADMIN_CUSTOMIZE -> AdminPortalSettingsScreen(
+                            currentConfig = samplePortalConfig,
+                            onSaveConfig = { _, _, _, _, _, _ -> Result.success(Unit) },
+                            onBack = {},
                         )
                         TestScreen.UPLOAD_FILE -> UploadScreen(
                             uiState = uploadFileVm.uiState.value,
@@ -356,18 +432,28 @@ class ResponsiveUiTest {
                             document = mdDoc,
                             viewerState = ViewerContentState.NotesReady(cachedMdFile, cachedMdFile.readText()),
                             viewModel = viewerVm,
+                            isAdmin = false,
                             onBack = {},
                         )
                         TestScreen.VIEWER_CODE -> ViewerScreen(
                             document = ktDoc,
                             viewerState = ViewerContentState.CodeReady(cachedKtFile, cachedKtFile.readText(), "kt"),
                             viewModel = viewerVm,
+                            isAdmin = true,
+                            onBack = {},
+                        )
+                        TestScreen.VIEWER_CODE_STUDENT -> ViewerScreen(
+                            document = ktDoc,
+                            viewerState = ViewerContentState.CodeReady(cachedKtFile, cachedKtFile.readText(), "kt"),
+                            viewModel = viewerVm,
+                            isAdmin = false,
                             onBack = {},
                         )
                         TestScreen.VIEWER_EXTERNAL -> ViewerScreen(
                             document = extDoc,
                             viewerState = ViewerContentState.ExternalReady(null, "Open in Google Drive."),
                             viewModel = viewerVm,
+                            isAdmin = false,
                             onBack = {},
                         )
                         TestScreen.VIEWER_ERROR -> ViewerScreen(
@@ -376,6 +462,7 @@ class ResponsiveUiTest {
                                 "This file isn't shared for public viewing in Google Drive yet or the connection timed out."
                             ),
                             viewModel = viewerVm,
+                            isAdmin = false,
                             onBack = {},
                         )
                         TestScreen.AUTH -> AuthScreen(onAuthSuccess = {})
@@ -392,6 +479,10 @@ class ResponsiveUiTest {
             activeScreen = TestScreen.HOME
             composeRule.waitForIdle()
             assertWithinRootAndVisible(composeRule.onNodeWithText("Pick a subject"), "Home headline (scale=$scale)")
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("opening_greeting_card"),
+                "Opening greeting banner (scale=$scale)",
+            )
             assertWithinRootAndVisible(composeRule.onNodeWithTag("home_search_input"), "Home search field (scale=$scale)")
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("admin_upload_fab"),
@@ -471,13 +562,25 @@ class ResponsiveUiTest {
                 lazyScrollTag = "document_card_doc_1",
             )
 
-            // 5. ProfileScreen
+            // 5. ProfileScreen (Admin)
             activeScreen = TestScreen.PROFILE
             composeRule.waitForIdle()
             assertWithinRootAndVisible(composeRule.onNodeWithText("Profile"), "Profile title (scale=$scale)")
             assertWithinRootAndVisible(
                 composeRule.onNodeWithText("Alexandros Emmanuel Konstantinidis"),
                 "Long profile name (scale=$scale)",
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_customize_portal_button"),
+                "Admin customize greeting & terms button (scale=$scale)",
+                lazyScrollTag = "admin_customize_portal_button",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("view_terms_button"),
+                "Read Terms button (scale=$scale)",
+                lazyScrollTag = "view_terms_button",
+                minTouchTargetDp = 48f,
             )
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("profile_download_update_button"),
@@ -489,6 +592,115 @@ class ResponsiveUiTest {
                 composeRule.onNodeWithTag("sign_out_button"),
                 "Sign out button (scale=$scale)",
                 lazyScrollTag = "sign_out_button",
+                minTouchTargetDp = 48f,
+            )
+
+            // 5b. ProfileScreen (Student)
+            activeScreen = TestScreen.PROFILE_STUDENT
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("student_details_card"),
+                "Student details card (scale=$scale)",
+                lazyScrollTag = "student_details_card",
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("edit_student_details_button"),
+                "Edit student details button (scale=$scale)",
+                lazyScrollTag = "edit_student_details_button",
+                minTouchTargetDp = 48f,
+            )
+
+            // 5c. StudentRegistrationScreen
+            activeScreen = TestScreen.STUDENT_REG
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_name_input"),
+                "Student name input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_branch_input"),
+                "Student branch input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_email_input"),
+                "Student mail input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_phone_input"),
+                "Student phone input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_address_input"),
+                "Student address input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("reg_submit_button"),
+                "Registration submit button (scale=$scale)",
+                scrollIntoView = true,
+                minTouchTargetDp = 48f,
+            )
+
+            // 5d. TermsConditionsScreen (Acceptance Gate)
+            activeScreen = TestScreen.TERMS_GATE
+            composeRule.waitForIdle()
+            val hasOuterTermsScroll = composeRule.onAllNodesWithTag("terms_outer_scroll")
+                .fetchSemanticsNodes().isNotEmpty()
+            if (hasOuterTermsScroll) {
+                composeRule.onNodeWithTag("terms_accept_button").performScrollTo()
+                composeRule.waitForIdle()
+            }
+            composeRule.onNodeWithTag("terms_accept_button").assertIsNotEnabled()
+            if (hasOuterTermsScroll) {
+                composeRule.onNodeWithTag("terms_agree_checkbox").performScrollTo()
+                composeRule.waitForIdle()
+            }
+            composeRule.onNodeWithTag("terms_agree_checkbox").performClick()
+            composeRule.waitForIdle()
+            if (hasOuterTermsScroll) {
+                composeRule.onNodeWithTag("terms_accept_button").performScrollTo()
+                composeRule.waitForIdle()
+            }
+            composeRule.onNodeWithTag("terms_accept_button").assertIsEnabled()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("terms_accept_button"),
+                "Terms accept button (scale=$scale)",
+                scrollIntoView = hasOuterTermsScroll,
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("terms_decline_button"),
+                "Terms decline button (scale=$scale)",
+                scrollIntoView = hasOuterTermsScroll,
+                minTouchTargetDp = 48f,
+            )
+
+            // 5e. AdminPortalSettingsScreen
+            activeScreen = TestScreen.ADMIN_CUSTOMIZE
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_portal_back_button"),
+                "Admin portal back button (scale=$scale)",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_greeting_title_input"),
+                "Admin greeting title input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_terms_content_input"),
+                "Admin terms content input (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_save_portal_button"),
+                "Admin save portal button (scale=$scale)",
+                scrollIntoView = true,
                 minTouchTargetDp = 48f,
             )
 
@@ -538,7 +750,7 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 8. ViewerScreen (Notes + Info sheet)
+            // 8. ViewerScreen (Notes + Info sheet, Student mode: no Drive top button, no Share/Drive buttons)
             activeScreen = TestScreen.VIEWER_NOTES
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
@@ -546,6 +758,7 @@ class ResponsiveUiTest {
                 "Viewer back button (scale=$scale)",
                 minTouchTargetDp = 48f,
             )
+            composeRule.onNodeWithTag("viewer_external_button").assertDoesNotExist()
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("viewer_info_button"),
                 "Viewer info button (scale=$scale)",
@@ -561,8 +774,12 @@ class ResponsiveUiTest {
                 "Details bottom sheet should display uploader name (scale=$scale)",
                 composeRule.onAllNodesWithText("Prof. Alexandros Konstantinidis").fetchSemanticsNodes().isNotEmpty(),
             )
+            assertTrue(
+                "Details bottom sheet should display screenshot/download lock notice (scale=$scale)",
+                composeRule.onAllNodesWithText("Protected Reader · Screenshots & downloads disabled").fetchSemanticsNodes().isNotEmpty(),
+            )
 
-            // 9. ViewerScreen (Code)
+            // 9. ViewerScreen (Code - Admin allows copy)
             activeScreen = TestScreen.VIEWER_CODE
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
@@ -576,12 +793,24 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 10. ViewerScreen (External fallback)
+            // 9b. ViewerScreen (Code - Student hides copy & Drive button)
+            activeScreen = TestScreen.VIEWER_CODE_STUDENT
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("code_copy_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("viewer_external_button").assertDoesNotExist()
+
+            // 10. ViewerScreen (External fallback - Student sees in-app restriction, no Drive button)
             activeScreen = TestScreen.VIEWER_EXTERNAL
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
                 composeRule.onNodeWithText("lab_01_starter_archive.zip"),
                 "External fallback file name (scale=$scale)",
+            )
+            assertTrue(
+                "Student external fallback should explain Drive download restriction",
+                composeRule.onAllNodesWithText(
+                    "External downloads and Google Drive links are disabled in strict in-app study mode."
+                ).fetchSemanticsNodes().isNotEmpty(),
             )
 
             // 11. ViewerScreen (Error state FlowRow buttons)
@@ -665,6 +894,18 @@ class ResponsiveUiTest {
         runFullSuite(
             initialFontScale = 1.0f,
             expectFourColumnsOnDefaultFont = true,
+        )
+    }
+
+    @Test
+    @Config(sdk = [36])
+    fun mainActivity_enablesFlagSecureToDisableScreenshots() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val flags = activity.window.attributes.flags
+        assertTrue(
+            "Expected FLAG_SECURE to be set on MainActivity window",
+            (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0,
         )
     }
 }

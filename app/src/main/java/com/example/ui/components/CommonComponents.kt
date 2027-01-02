@@ -176,6 +176,7 @@ fun SubjectCard(
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = Color.White.copy(alpha = 0.22f),
+                        modifier = Modifier.weight(1f, fill = false),
                     ) {
                         Text(
                             text = if (documentCount == 1) "1 doc" else "$documentCount docs",
@@ -183,6 +184,7 @@ fun SubjectCard(
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         )
@@ -296,6 +298,7 @@ fun DocumentListItem(
                                     text = "Draft",
                                     style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
+                                    softWrap = false,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
                             }

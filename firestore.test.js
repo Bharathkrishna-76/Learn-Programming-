@@ -220,10 +220,72 @@ test("User profiles are strictly owner-isolated and block role escalation", asyn
     })
   );
 
+  // Student can save registration details and accept Terms & Conditions
+  await assertSucceeds(
+    aliceDb.collection("users").doc(STUDENT_UID).update({
+      fullName: "Alice Student",
+      branch: "CSE",
+      email: "alice@campus.edu",
+      phoneNumber: "9876543210",
+      address: "Hostel Block B, Room 204",
+      registrationCompleted: true,
+      acceptedTermsVersion: 1,
+      termsAcceptedAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
   // Cross-user access denied
   await assertFails(bobDb.collection("users").doc(STUDENT_UID).get());
   await assertFails(bobDb.collection("users").doc(STUDENT_UID).update({ displayName: "Bob", updatedAt: new Date(Date.now() - 500) }));
   await assertFails(aliceDb.collection("admins").doc(STUDENT_UID).set({ enabled: true }));
+});
+
+test("Portal config is readable by signed-in users and writable only by verified admin", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const stuDb = studentContext().firestore();
+  const admDb = adminContext().firestore();
+  const created = new Date(Date.now() - 5000);
+
+  const validConfig = {
+    greetingTitle: "Welcome to CampusVault",
+    greetingMessage: "Read all notes and PDFs securely in-app.",
+    showGreetingPopup: true,
+    termsTitle: "CampusVault Terms & Conditions",
+    termsContent: "Materials are for enrolled student study only. Screenshots and downloads are disabled.",
+    termsVersion: 1,
+    updatedByUid: ADMIN_UID,
+    createdAt: created,
+    updatedAt: created,
+  };
+
+  // Non-admin & unauthenticated writes are rejected
+  await assertFails(unauthDb.collection("portal_config").doc("default").get());
+  await assertFails(stuDb.collection("portal_config").doc("default").set(validConfig));
+  await assertFails(admDb.collection("portal_config").doc("other").set(validConfig));
+
+  // Admin can create and update 'default' config
+  await assertSucceeds(admDb.collection("portal_config").doc("default").set(validConfig));
+  await assertSucceeds(
+    admDb.collection("portal_config").doc("default").update({
+      greetingMessage: "Updated semester greeting!",
+      termsVersion: 2,
+      updatedByUid: ADMIN_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Students can read 'default', cannot update/delete or list collection
+  await assertSucceeds(stuDb.collection("portal_config").doc("default").get());
+  await assertFails(stuDb.collection("portal_config").get());
+  await assertFails(
+    stuDb.collection("portal_config").doc("default").update({
+      greetingTitle: "Hacked",
+      updatedByUid: STUDENT_UID,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(admDb.collection("portal_config").doc("default").delete());
 });
 
 test("Future timestamps and oversized fields are rejected", async () => {

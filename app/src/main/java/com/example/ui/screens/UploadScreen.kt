@@ -157,8 +157,8 @@ fun UploadScreen(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 640.dp),
+                .widthIn(max = 640.dp)
+                .fillMaxSize(),
         ) {
             // Top Bar
             Row(
@@ -224,7 +224,8 @@ fun UploadScreen(
                                 }
                                 Text(
                                     text = "Choose File",
-                                    maxLines = 1,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -247,7 +248,8 @@ fun UploadScreen(
                                 }
                                 Text(
                                     text = "Write Note",
-                                    maxLines = 1,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -309,13 +311,15 @@ fun UploadScreen(
                                     Text(
                                         text = uiState.selectedFileName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = "${formatFileSize(uiState.selectedFileSize)} · Tap to change",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = CobaltPrimary,
+                                        textAlign = TextAlign.Center,
                                     )
                                 }
                             }

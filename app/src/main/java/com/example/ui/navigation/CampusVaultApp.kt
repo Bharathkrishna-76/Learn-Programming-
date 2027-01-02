@@ -4,16 +4,21 @@ import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -24,8 +29,10 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -48,10 +55,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
@@ -72,11 +81,15 @@ import com.example.data.StudySubject
 import com.example.data.UiState
 import com.example.data.UpdateCheckState
 import com.example.data.UpdateRepository
+import com.example.data.timeOfDayGreeting
+import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.StudentRegistrationScreen
 import com.example.ui.screens.SubjectDocumentsScreen
 import com.example.ui.screens.SubjectsHomeScreen
+import com.example.ui.screens.TermsConditionsScreen
 import com.example.ui.screens.UploadScreen
 import com.example.ui.screens.ViewerScreen
 import com.example.ui.theme.CobaltContainer
@@ -109,6 +122,9 @@ private sealed interface ActiveOverlay {
         val editingDoc: StudyDocument?,
         val returnToSubject: StudySubject?,
     ) : ActiveOverlay
+    data object EditStudentDetails : ActiveOverlay
+    data object ViewTerms : ActiveOverlay
+    data object AdminCustomize : ActiveOverlay
 }
 
 @Composable
@@ -174,7 +190,10 @@ fun CampusVaultApp() {
     }
 
     val user = currentUser
+    var suppressUpdateDialog by remember { mutableStateOf(false) }
+
     if (user == null) {
+        suppressUpdateDialog = false
         AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
     } else {
         key(user.uid) {
@@ -188,12 +207,13 @@ fun CampusVaultApp() {
                 updateState = updateState,
                 onCheckForUpdates = { triggerUpdateCheck(silentIfUpToDate = false) },
                 onDownloadUpdate = { url -> UpdateRepository.openReleaseDownload(context, url) },
+                onSuppressUpdateDialog = { suppressUpdateDialog = it },
             )
         }
     }
 
     val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)?.release
-    if (availableUpdate != null && dismissedUpdateTag != availableUpdate.tagName) {
+    if (!suppressUpdateDialog && availableUpdate != null && dismissedUpdateTag != availableUpdate.tagName) {
         AlertDialog(
             onDismissRequest = { dismissedUpdateTag = availableUpdate.tagName },
             icon = {
@@ -229,13 +249,18 @@ fun CampusVaultApp() {
                         dismissedUpdateTag = availableUpdate.tagName
                         UpdateRepository.openReleaseDownload(context, availableUpdate.apkDownloadUrl)
                     },
-                    modifier = Modifier.testTag("dialog_download_update_button"),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dialog_download_update_button"),
                 ) {
                     Text("Update")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dismissedUpdateTag = availableUpdate.tagName }) {
+                TextButton(
+                    onClick = { dismissedUpdateTag = availableUpdate.tagName },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text("Later")
                 }
             },
@@ -254,6 +279,7 @@ private fun AuthenticatedShell(
     updateState: UpdateCheckState,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
+    onSuppressUpdateDialog: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -284,6 +310,9 @@ private fun AuthenticatedShell(
 
     val isAdmin by catalogViewModel.isAdmin.collectAsStateWithLifecycle()
     val driveConnected by catalogViewModel.driveConnected.collectAsStateWithLifecycle()
+    val userProfile by catalogViewModel.userProfile.collectAsStateWithLifecycle()
+    val userProfileLoaded by catalogViewModel.userProfileLoaded.collectAsStateWithLifecycle()
+    val portalConfig by catalogViewModel.portalConfig.collectAsStateWithLifecycle()
     val homeSearch by catalogViewModel.homeSearchQuery.collectAsStateWithLifecycle()
     val allSearch by catalogViewModel.allSearchQuery.collectAsStateWithLifecycle()
     val subjectCardsState by catalogViewModel.subjectCardsState.collectAsStateWithLifecycle()
@@ -294,6 +323,22 @@ private fun AuthenticatedShell(
     var currentTab by remember { mutableStateOf(MainTab.SUBJECTS) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
     var docPendingDelete by remember { mutableStateOf<StudyDocument?>(null) }
+    var greetingPopupDismissed by remember(uid) { mutableStateOf(false) }
+
+    val onboardingCompleted = isAdmin || (
+        userProfileLoaded &&
+            userProfile?.registrationCompleted == true &&
+            (userProfile?.acceptedTermsVersion ?: 0L) >= portalConfig.termsVersion
+        )
+    val shouldShowGreetingDialog = onboardingCompleted &&
+        overlay == ActiveOverlay.None &&
+        portalConfig.showGreetingPopup &&
+        !greetingPopupDismissed &&
+        portalConfig.greetingMessage.isNotBlank()
+
+    LaunchedEffect(onboardingCompleted, shouldShowGreetingDialog) {
+        onSuppressUpdateDialog(!onboardingCompleted || shouldShowGreetingDialog)
+    }
 
     val allSubjects = remember(subjectCardsState) {
         (subjectCardsState as? UiState.Success)?.data?.map { it.subject }.orEmpty()
@@ -321,6 +366,52 @@ private fun AuthenticatedShell(
         catalogViewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    if (!isAdmin && !userProfileLoaded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(36.dp))
+                Text(
+                    text = "Loading your campus profile…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        return
+    }
+
+    if (!isAdmin && userProfile?.registrationCompleted != true) {
+        StudentRegistrationScreen(
+            initialFullName = userProfile?.fullName?.ifBlank { displayName } ?: displayName,
+            initialBranch = userProfile?.branch.orEmpty(),
+            initialEmail = userProfile?.email?.ifBlank { email } ?: email,
+            initialPhoneNumber = userProfile?.phoneNumber.orEmpty(),
+            initialAddress = userProfile?.address.orEmpty(),
+            isEditingExisting = false,
+            onSaveRegistration = catalogViewModel::saveStudentRegistration,
+            onSignOut = { signOut(credentialManager, scope) },
+        )
+        return
+    }
+
+    if (!isAdmin && (userProfile?.acceptedTermsVersion ?: 0L) < portalConfig.termsVersion) {
+        TermsConditionsScreen(
+            portalConfig = portalConfig,
+            requireAcceptance = true,
+            onAcceptTerms = catalogViewModel::acceptTerms,
+            onDeclineSignOut = { signOut(credentialManager, scope) },
+        )
+        return
     }
 
     when (val active = overlay) {
@@ -354,6 +445,7 @@ private fun AuthenticatedShell(
                 document = active.document,
                 viewerState = viewerState,
                 viewModel = viewerViewModel,
+                isAdmin = isAdmin,
                 onBack = {
                     val backSubject = active.returnToSubject
                     overlay = if (backSubject != null) ActiveOverlay.SubjectDocs(backSubject) else ActiveOverlay.None
@@ -375,6 +467,33 @@ private fun AuthenticatedShell(
                     overlay = if (backSubject != null) ActiveOverlay.SubjectDocs(backSubject) else ActiveOverlay.None
                     scope.launch { snackbarHostState.showSnackbar(msg) }
                 },
+            )
+        }
+        ActiveOverlay.EditStudentDetails -> {
+            StudentRegistrationScreen(
+                initialFullName = userProfile?.fullName?.ifBlank { displayName } ?: displayName,
+                initialBranch = userProfile?.branch.orEmpty(),
+                initialEmail = userProfile?.email?.ifBlank { email } ?: email,
+                initialPhoneNumber = userProfile?.phoneNumber.orEmpty(),
+                initialAddress = userProfile?.address.orEmpty(),
+                isEditingExisting = true,
+                onSaveRegistration = catalogViewModel::saveStudentRegistration,
+                onBack = { overlay = ActiveOverlay.None },
+            )
+        }
+        ActiveOverlay.ViewTerms -> {
+            TermsConditionsScreen(
+                portalConfig = portalConfig,
+                requireAcceptance = false,
+                onAcceptTerms = catalogViewModel::acceptTerms,
+                onBack = { overlay = ActiveOverlay.None },
+            )
+        }
+        ActiveOverlay.AdminCustomize -> {
+            AdminPortalSettingsScreen(
+                currentConfig = portalConfig,
+                onSaveConfig = catalogViewModel::savePortalConfig,
+                onBack = { overlay = ActiveOverlay.None },
             )
         }
         ActiveOverlay.None -> {
@@ -426,12 +545,16 @@ private fun AuthenticatedShell(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .consumeWindowInsets(innerPadding)
                             .imePadding(),
                     ) {
                         if (useRail) {
                             NavigationRail(
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxHeight(),
+                                windowInsets = WindowInsets(0, 0, 0, 0),
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
                             ) {
                                 MainTab.entries.forEach { tab ->
                                     val selected = currentTab == tab
@@ -461,7 +584,7 @@ private fun AuthenticatedShell(
                         when (currentTab) {
                             MainTab.SUBJECTS -> {
                                 SubjectsHomeScreen(
-                                    displayName = displayName,
+                                    displayName = userProfile?.fullName?.ifBlank { displayName } ?: displayName,
                                     isAdmin = isAdmin,
                                     searchQuery = homeSearch,
                                     onSearchChange = catalogViewModel::updateHomeSearch,
@@ -474,6 +597,7 @@ private fun AuthenticatedShell(
                                         overlay = ActiveOverlay.Upload(null, editingDoc = null, returnToSubject = null)
                                     },
                                     onRetry = { catalogViewModel.updateHomeSearch(homeSearch) },
+                                    portalConfig = portalConfig,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -499,7 +623,7 @@ private fun AuthenticatedShell(
                             }
                             MainTab.PROFILE -> {
                                 ProfileScreen(
-                                    displayName = displayName,
+                                    displayName = userProfile?.fullName?.ifBlank { displayName } ?: displayName,
                                     email = email,
                                     photoUrl = photoUrl,
                                     isAdmin = isAdmin,
@@ -529,6 +653,11 @@ private fun AuthenticatedShell(
                                     onSignOut = {
                                         signOut(credentialManager, scope)
                                     },
+                                    userProfile = userProfile,
+                                    portalConfig = portalConfig,
+                                    onEditStudentDetails = { overlay = ActiveOverlay.EditStudentDetails },
+                                    onOpenTerms = { overlay = ActiveOverlay.ViewTerms },
+                                    onOpenAdminCustomize = { overlay = ActiveOverlay.AdminCustomize },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -537,6 +666,58 @@ private fun AuthenticatedShell(
                 }
             }
         }
+    }
+
+    if (shouldShowGreetingDialog) {
+        val greetingName = (userProfile?.fullName?.ifBlank { displayName } ?: displayName)
+            .trim()
+            .substringBefore(" ")
+            .ifBlank { "there" }
+        val greetingPrefix = remember { timeOfDayGreeting() }
+
+        AlertDialog(
+            onDismissRequest = { greetingPopupDismissed = true },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WavingHand,
+                    contentDescription = null,
+                    tint = CobaltPrimary,
+                )
+            },
+            title = {
+                Text("$greetingPrefix, $greetingName!")
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (portalConfig.greetingTitle.isNotBlank()) {
+                        Text(
+                            text = portalConfig.greetingTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Text(
+                        text = portalConfig.greetingMessage,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { greetingPopupDismissed = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dismiss_opening_greeting_button"),
+                ) {
+                    Text("Start Studying")
+                }
+            },
+        )
     }
 
     val pendingDelete = docPendingDelete
@@ -554,12 +735,16 @@ private fun AuthenticatedShell(
                         docPendingDelete = null
                         catalogViewModel.deleteDocument(doc)
                     },
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text("Delete")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { docPendingDelete = null }) {
+                TextButton(
+                    onClick = { docPendingDelete = null },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text("Cancel")
                 }
             },

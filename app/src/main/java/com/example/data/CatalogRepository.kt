@@ -137,12 +137,16 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             val snapshot = docRef.get().await()
             val displayName = (user.displayName?.takeIf { it.isNotBlank() } ?: "Student").take(120)
             val photoUrl = user.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
+            val userEmail = user.email.orEmpty().trim().take(160)
 
             if (!snapshot.exists()) {
                 val payload = mapOf<String, Any?>(
                     "userId" to uid,
                     "displayName" to displayName,
                     "photoUrl" to photoUrl,
+                    "email" to userEmail.takeIf { it.isNotBlank() },
+                    "registrationCompleted" to false,
+                    "acceptedTermsVersion" to 0L,
                     "lastOpenedDocIds" to emptyList<String>(),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp(),
@@ -157,6 +161,197 @@ class CatalogRepository(private val db: FirebaseFirestore) {
                     updates["photoUrl"] = photoUrl
                 }
                 docRef.update(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveStudentRegistration(
+        fullName: String,
+        branch: String,
+        email: String,
+        phoneNumber: String,
+        address: String,
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val cleanName = fullName.trim().take(120)
+            val cleanBranch = branch.trim().take(80)
+            val cleanEmail = email.trim().take(160)
+            val cleanPhone = phoneNumber.trim().take(20)
+            val cleanAddress = address.trim().take(300)
+
+            require(cleanName.isNotEmpty()) { "Full name is required." }
+            require(cleanBranch.isNotEmpty()) { "Branch / department is required." }
+            require(cleanEmail.contains("@") && cleanEmail.length >= 3) { "Enter a valid mail ID." }
+            require(cleanPhone.count { it.isDigit() } in 7..15) { "Enter a valid phone number." }
+            require(cleanAddress.length >= 3) { "Address is required." }
+
+            val docRef = db.collection("users").document(uid)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                val user = auth.currentUser
+                val photoUrl = user?.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
+                val payload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "displayName" to cleanName,
+                    "photoUrl" to photoUrl,
+                    "fullName" to cleanName,
+                    "branch" to cleanBranch,
+                    "email" to cleanEmail,
+                    "phoneNumber" to cleanPhone,
+                    "address" to cleanAddress,
+                    "registrationCompleted" to true,
+                    "acceptedTermsVersion" to 0L,
+                    "lastOpenedDocIds" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "displayName" to cleanName,
+                        "fullName" to cleanName,
+                        "branch" to cleanBranch,
+                        "email" to cleanEmail,
+                        "phoneNumber" to cleanPhone,
+                        "address" to cleanAddress,
+                        "registrationCompleted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptTerms(version: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid"
+        return try {
+            val safeVersion = version.coerceIn(1L, 100_000L)
+            val docRef = db.collection("users").document(uid)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                val user = auth.currentUser
+                val displayName = (user?.displayName?.takeIf { it.isNotBlank() } ?: "Student").take(120)
+                val photoUrl = user?.photoUrl?.toString()?.take(500)?.takeIf { it.isNotBlank() }
+                val payload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "displayName" to displayName,
+                    "photoUrl" to photoUrl,
+                    "acceptedTermsVersion" to safeVersion,
+                    "termsAcceptedAt" to FieldValue.serverTimestamp(),
+                    "lastOpenedDocIds" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ).filterValues { it != null }
+                docRef.set(payload).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "acceptedTermsVersion" to safeVersion,
+                        "termsAcceptedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observePortalConfig(): Flow<PortalConfig> = flow {
+        val uid = requireUserId()
+        val path = "portal_config/${PortalConfig.DOC_ID}"
+        emitAll(
+            db.collection("portal_config").document(PortalConfig.DOC_ID)
+                .snapshots()
+                .map { snap ->
+                    if (!snap.exists()) PortalConfig()
+                    else snap.toObject(
+                        PortalConfig::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ) ?: PortalConfig()
+                }
+                .catch { error ->
+                    val firestoreError = extractFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(firestoreError ?: error, OperationType.GET, path)
+                    }
+                    emit(PortalConfig())
+                }
+        )
+    }
+
+    suspend fun savePortalConfig(
+        greetingTitle: String,
+        greetingMessage: String,
+        showGreetingPopup: Boolean,
+        termsTitle: String,
+        termsContent: String,
+        nextTermsVersion: Long,
+    ): Result<Unit> {
+        val path = "portal_config/${PortalConfig.DOC_ID}"
+        return try {
+            val uid = requireUserId()
+            val cleanGreetingTitle = greetingTitle.trim().take(80)
+            val cleanGreetingMessage = greetingMessage.trim().take(400)
+            val cleanTermsTitle = termsTitle.trim().take(100)
+            val cleanTermsContent = termsContent.trim().take(5000)
+
+            require(cleanGreetingTitle.isNotEmpty()) { "Greeting title is required." }
+            require(cleanGreetingMessage.isNotEmpty()) { "Greeting message is required." }
+            require(cleanTermsTitle.isNotEmpty()) { "Terms title is required." }
+            require(cleanTermsContent.isNotEmpty()) { "Terms & Conditions content is required." }
+
+            val safeVersion = nextTermsVersion.coerceIn(1L, 100_000L)
+            val docRef = db.collection("portal_config").document(PortalConfig.DOC_ID)
+            val snapshot = docRef.get().await()
+            if (!snapshot.exists()) {
+                docRef.set(
+                    mapOf(
+                        "greetingTitle" to cleanGreetingTitle,
+                        "greetingMessage" to cleanGreetingMessage,
+                        "showGreetingPopup" to showGreetingPopup,
+                        "termsTitle" to cleanTermsTitle,
+                        "termsContent" to cleanTermsContent,
+                        "termsVersion" to safeVersion,
+                        "updatedByUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            } else {
+                docRef.update(
+                    mapOf(
+                        "greetingTitle" to cleanGreetingTitle,
+                        "greetingMessage" to cleanGreetingMessage,
+                        "showGreetingPopup" to showGreetingPopup,
+                        "termsTitle" to cleanTermsTitle,
+                        "termsContent" to cleanTermsContent,
+                        "termsVersion" to safeVersion,
+                        "updatedByUid" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

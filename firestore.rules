@@ -72,11 +72,31 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120)) &&
+             (!('branch' in data) || (data.branch is string && data.branch.size() <= 80)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+             (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 20)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+             (!('registrationCompleted' in data) || data.registrationCompleted is bool) &&
+             (!('acceptedTermsVersion' in data) || (data.acceptedTermsVersion is int && data.acceptedTermsVersion >= 0 && data.acceptedTermsVersion <= 100000)) &&
+             (!('termsAcceptedAt' in data) || (data.termsAcceptedAt is timestamp && data.termsAcceptedAt <= request.time)) &&
              (!('lastOpenedDocIds' in data) || (
                data.lastOpenedDocIds is list &&
                data.lastOpenedDocIds.size() <= 20 &&
                (data.lastOpenedDocIds.size() == 0 || data.lastOpenedDocIds[0] is string)
              )) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPortalConfig(data) {
+      return data.greetingTitle is string && data.greetingTitle.size() >= 1 && data.greetingTitle.size() <= 80 &&
+             data.greetingMessage is string && data.greetingMessage.size() >= 1 && data.greetingMessage.size() <= 400 &&
+             data.showGreetingPopup is bool &&
+             data.termsTitle is string && data.termsTitle.size() >= 1 && data.termsTitle.size() <= 100 &&
+             data.termsContent is string && data.termsContent.size() >= 1 && data.termsContent.size() <= 5000 &&
+             data.termsVersion is int && data.termsVersion >= 1 && data.termsVersion <= 100000 &&
+             data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -147,19 +167,25 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(docId) && isAdmin();
     }
 
-    // ─── Owner-Scoped User Profiles ───
+    // ─── Owner-Scoped User Profiles & Student Registration ───
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) &&
                     (request.auth.uid == userId || isAdmin());
 
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid || isVerifiedAdminEmail());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'photoUrl', 'lastOpenedDocIds', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'photoUrl', 'fullName', 'branch',
+                         'email', 'phoneNumber', 'address', 'registrationCompleted',
+                         'acceptedTermsVersion', 'termsAcceptedAt', 'lastOpenedDocIds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -168,9 +194,50 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'lastOpenedDocIds', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'photoUrl', 'fullName', 'branch',
+                         'email', 'phoneNumber', 'address', 'registrationCompleted',
+                         'acceptedTermsVersion', 'termsAcceptedAt', 'lastOpenedDocIds',
+                         'updatedAt'
+                       ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // ─── Admin-Customizable Greeting & Terms & Conditions ───
+    match /portal_config/{configId} {
+      allow get: if isSignedIn() && configId == 'default';
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       configId == 'default' &&
+                       incoming().keys().hasAll([
+                         'greetingTitle', 'greetingMessage', 'showGreetingPopup',
+                         'termsTitle', 'termsContent', 'termsVersion',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'greetingTitle', 'greetingMessage', 'showGreetingPopup',
+                         'termsTitle', 'termsContent', 'termsVersion',
+                         'updatedByUid', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       isValidPortalConfig(incoming()) &&
+                       isAdmin();
+
+      allow update: if isSignedIn() &&
+                       configId == 'default' &&
+                       isValidPortalConfig(incoming()) &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedByUid == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'greetingTitle', 'greetingMessage', 'showGreetingPopup',
+                         'termsTitle', 'termsContent', 'termsVersion',
+                         'updatedByUid', 'updatedAt'
+                       ]) &&
+                       isAdmin();
+
+      allow delete: if false;
     }
 
     // ─── Server-Managed Admin Registry ───

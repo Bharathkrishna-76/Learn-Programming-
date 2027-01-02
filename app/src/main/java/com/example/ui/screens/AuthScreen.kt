@@ -58,6 +58,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
@@ -124,8 +125,8 @@ fun AuthScreen(
 
         Column(
             modifier = Modifier
-                .fillMaxWidth()
                 .widthIn(max = 520.dp)
+                .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = availableHeight)
                 .padding(horizontal = 20.dp, vertical = if (compactHeight) 12.dp else 20.dp),
@@ -173,8 +174,7 @@ fun AuthScreen(
                     error = previewPainter,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .widthIn(max = if (compactHeight) 280.dp else 440.dp)
-                        .heightIn(max = if (compactHeight) 140.dp else 230.dp)
+                        .widthIn(max = if (compactHeight) 248.dp else 408.dp)
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
                         .clip(RoundedCornerShape(24.dp)),
@@ -287,6 +287,8 @@ fun AuthScreen(
                         Text(
                             text = if (isCheckingAuto) "Checking session…" else "Signing in…",
                             style = MaterialTheme.typography.labelLarge,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     } else {
                         Box(
@@ -302,6 +304,8 @@ fun AuthScreen(
                             text = stringResource(R.string.sign_in_with_google),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

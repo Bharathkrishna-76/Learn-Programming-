@@ -95,7 +95,7 @@
         },
         "driveWebViewLink": {
           "type": "string",
-          "description": "Google Drive web view URL for sharing/external open."
+          "description": "Google Drive web view URL for admin reference."
         },
         "visibility": {
           "type": "string",
@@ -141,7 +141,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Owner-scoped student or admin profile storing recent study history without self-assigned roles or PII.",
+      "description": "Owner-scoped student or admin profile storing registration details, accepted Terms version, and recent study history without self-assigned roles.",
       "type": "object",
       "properties": {
         "userId": {
@@ -155,6 +155,39 @@
         "photoUrl": {
           "type": "string",
           "description": "Optional Google profile photo URL."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "Registered student full name (1-120 chars)."
+        },
+        "branch": {
+          "type": "string",
+          "description": "Registered academic branch/department (1-80 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Registered student mail ID (3-160 chars)."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Registered student phone number (7-20 chars)."
+        },
+        "address": {
+          "type": "string",
+          "description": "Registered student address (3-300 chars)."
+        },
+        "registrationCompleted": {
+          "type": "boolean",
+          "description": "True once the student completes first-login registration."
+        },
+        "acceptedTermsVersion": {
+          "type": "integer",
+          "description": "Highest Terms & Conditions version accepted by the user."
+        },
+        "termsAcceptedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user accepted Terms & Conditions."
         },
         "lastOpenedDocIds": {
           "type": "array",
@@ -172,6 +205,62 @@
         }
       },
       "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "PortalConfig": {
+      "title": "PortalConfig",
+      "description": "Admin-customizable opening greeting message and Terms & Conditions.",
+      "type": "object",
+      "properties": {
+        "greetingTitle": {
+          "type": "string",
+          "description": "Opening greeting headline shown to users (1-80 chars)."
+        },
+        "greetingMessage": {
+          "type": "string",
+          "description": "Opening greeting message body customizable by Admin (1-400 chars)."
+        },
+        "showGreetingPopup": {
+          "type": "boolean",
+          "description": "Controls whether the opening greeting popup displays on launch."
+        },
+        "termsTitle": {
+          "type": "string",
+          "description": "Terms & Conditions dialog/screen title (1-100 chars)."
+        },
+        "termsContent": {
+          "type": "string",
+          "description": "Full Terms & Conditions text customizable by Admin (1-5000 chars)."
+        },
+        "termsVersion": {
+          "type": "integer",
+          "description": "Monotonically increasing Terms version (>= 1)."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the admin who last updated portal configuration."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "greetingTitle",
+        "greetingMessage",
+        "showGreetingPopup",
+        "termsTitle",
+        "termsContent",
+        "termsVersion",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "AdminRegistry": {
       "title": "AdminRegistry",
@@ -197,7 +286,11 @@
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Per-user profile and recently opened document IDs."
+      "description": "Per-user profile, student registration fields, Terms acceptance, and recent doc IDs."
+    },
+    "/portal_config/{configId}": {
+      "schema": { "$ref": "#/entities/PortalConfig" },
+      "description": "Admin-customizable opening greeting message and Terms & Conditions (doc 'default')."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRegistry" },

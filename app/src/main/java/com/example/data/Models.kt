@@ -5,6 +5,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.util.Calendar
 
 object AppConfig {
     const val ADMIN_EMAIL = "echo.cloud76@gmail.com"
@@ -112,10 +113,50 @@ data class UserProfile(
     val userId: String = "",
     val displayName: String = "",
     val photoUrl: String = "",
+    val fullName: String = "",
+    val branch: String = "",
+    val email: String = "",
+    val phoneNumber: String = "",
+    val address: String = "",
+    val registrationCompleted: Boolean = false,
+    val acceptedTermsVersion: Long = 0L,
+    @ServerTimestamp val termsAcceptedAt: Timestamp? = null,
     val lastOpenedDocIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 )
+
+@Keep
+@IgnoreExtraProperties
+data class PortalConfig(
+    val greetingTitle: String = "Welcome to CampusVault",
+    val greetingMessage: String = "Your study notes, guides, and PDFs are ready to read safely inside the app.",
+    val showGreetingPopup: Boolean = true,
+    val termsTitle: String = "CampusVault Terms & Conditions",
+    val termsContent: String = DEFAULT_TERMS_CONTENT,
+    val termsVersion: Long = 1L,
+    val updatedByUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+) {
+    companion object {
+        const val DOC_ID = "default"
+        const val DEFAULT_TERMS_CONTENT =
+            "1. Academic Use Only: All lecture notes, PDFs, code guides, and handouts in CampusVault are provided strictly for personal academic study.\n\n" +
+                "2. No Downloads or Redistribution: Study documents open exclusively inside the secure in-app reader. Downloading, copying, sharing external links, or redistributing materials is prohibited.\n\n" +
+                "3. Screen Capture Protection: Screenshots and screen recording are disabled inside CampusVault to protect instructor intellectual property.\n\n" +
+                "4. Accurate Student Registration: Students must provide valid Name, Branch, Mail ID, Phone Number, and Address details for portal access."
+    }
+}
+
+fun timeOfDayGreeting(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): String {
+    return when (hourOfDay) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        in 17..21 -> "Good evening"
+        else -> "Welcome back"
+    }
+}
 
 data class SubjectCardItem(
     val subject: StudySubject,

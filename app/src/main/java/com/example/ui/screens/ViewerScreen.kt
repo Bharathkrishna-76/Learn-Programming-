@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextDecrease
@@ -87,6 +88,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -111,6 +113,7 @@ import com.example.ui.theme.CodeLightBg
 import com.example.ui.theme.CodeLightLineNum
 import com.example.ui.theme.CodeLightSurface
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.OnCobaltContainer
 import com.example.viewmodel.ViewerContentState
 import com.example.viewmodel.ViewerViewModel
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +129,7 @@ fun ViewerScreen(
     viewerState: ViewerContentState,
     viewModel: ViewerViewModel,
     onBack: () -> Unit,
+    isAdmin: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     BackHandler(onBack = onBack)
@@ -199,16 +203,6 @@ fun ViewerScreen(
                         contentDescription = "Document details",
                     )
                 }
-
-                IconButton(
-                    onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
-                    modifier = Modifier.testTag("viewer_external_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                        contentDescription = stringResource(R.string.open_in_drive),
-                    )
-                }
             }
         }
 
@@ -240,16 +234,21 @@ fun ViewerScreen(
                         content = viewerState.content,
                         language = viewerState.language,
                         fileName = document.fileName,
+                        allowCopy = isAdmin,
                     )
                 }
                 is ViewerContentState.NotesReady -> {
-                    NotesViewerContent(content = viewerState.content)
+                    NotesViewerContent(
+                        content = viewerState.content,
+                        allowCopy = isAdmin,
+                    )
                 }
                 is ViewerContentState.ExternalReady -> {
                     ExternalFallbackContent(
                         document = document,
                         cachedFile = viewerState.file,
                         reason = viewerState.reason,
+                        isAdmin = isAdmin,
                     )
                 }
                 is ViewerContentState.Error -> {
@@ -284,11 +283,13 @@ fun ViewerScreen(
                             ) {
                                 Text(stringResource(R.string.retry))
                             }
-                            Button(
-                                onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.open_in_drive))
+                            if (isAdmin) {
+                                Button(
+                                    onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) {
+                                    Text(stringResource(R.string.open_in_drive))
+                                }
                             }
                         }
                     }
@@ -323,43 +324,73 @@ fun ViewerScreen(
                 DetailRow("File name", document.fileName)
                 if (document.sizeBytes > 0L) DetailRow("Size", formatFileSize(document.sizeBytes))
                 if (document.uploaderName.isNotBlank()) DetailRow("Uploaded by", document.uploaderName)
-                document.createdAt?.toDate()?.let { DetailRow("Added", formatShortDate(it)) }
-                Spacer(Modifier.height(10.dp))
-                Row(
+                if (document.createdAt != null) DetailRow("Added", formatShortDate(document.createdAt.toDate()))
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CobaltContainer,
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Button(
-                        onClick = { shareDriveLink(context, document) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.share_file),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Button(
-                        onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            imageVector = Icons.Rounded.Lock,
                             contentDescription = null,
+                            tint = CobaltPrimary,
                             modifier = Modifier.size(18.dp),
                         )
-                        Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Drive",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "Protected Reader · Screenshots & downloads disabled",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OnCobaltContainer,
+                            modifier = Modifier.weight(1f),
                         )
+                    }
+                }
+                if (isAdmin) {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = { shareDriveLink(context, document) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 128.dp)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = stringResource(R.string.share_file),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .widthIn(min = 128.dp)
+                                .heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Drive",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(20.dp))
@@ -429,6 +460,10 @@ private fun PdfViewerContent(file: File) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var containerWidthPx by remember { mutableFloatStateOf(0f) }
+    var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val currentPage by remember {
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceIn(1, pageCount.coerceAtLeast(1)) }
     }
@@ -437,9 +472,24 @@ private fun PdfViewerContent(file: File) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFFE5E9F2))
+            .onSizeChanged { size ->
+                containerWidthPx = size.width.toFloat()
+                containerHeightPx = size.height.toFloat()
+            }
             .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoom, _ ->
-                    scale = (scale * zoom).coerceIn(1f, 3f)
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val newScale = (scale * zoom).coerceIn(1f, 3f)
+                    scale = newScale
+                    if (newScale <= 1.01f) {
+                        scale = 1f
+                        offsetX = 0f
+                        offsetY = 0f
+                    } else {
+                        val maxX = ((newScale - 1f) * containerWidthPx / 2f).coerceAtLeast(0f)
+                        val maxY = ((newScale - 1f) * containerHeightPx / 2f).coerceAtLeast(0f)
+                        offsetX = (offsetX + pan.x).coerceIn(-maxX, maxX)
+                        offsetY = (offsetY + pan.y).coerceIn(-maxY, maxY)
+                    }
                 }
             },
     ) {
@@ -447,12 +497,46 @@ private fun PdfViewerContent(file: File) {
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(scaleX = scale, scaleY = scale),
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 84.dp),
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offsetX,
+                    translationY = offsetY,
+                ),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(pageCount) { index ->
                 PdfPageCard(renderer = renderer, pageIndex = index)
+            }
+        }
+
+        if (scale > 1.05f) {
+            Surface(
+                onClick = {
+                    scale = 1f
+                    offsetX = 0f
+                    offsetY = 0f
+                },
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+                    .heightIn(min = 48.dp)
+                    .testTag("pdf_reset_zoom_button"),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "${(scale * 100).roundToInt()}% · Reset",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CobaltPrimary,
+                    )
+                }
             }
         }
 
@@ -507,16 +591,20 @@ private fun PdfPageCard(
 
     LaunchedEffect(renderer, pageIndex) {
         withContext(Dispatchers.IO) {
-            synchronized(renderer) {
-                val page = renderer.openPage(pageIndex)
-                val targetWidth = 1080
-                val targetHeight = (page.height.toFloat() / page.width.toFloat() * targetWidth).toInt().coerceAtLeast(1)
-                aspect = page.width.toFloat() / page.height.toFloat()
-                val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                bmp.eraseColor(android.graphics.Color.WHITE)
-                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                page.close()
-                bitmap = bmp
+            try {
+                synchronized(renderer) {
+                    val page = renderer.openPage(pageIndex)
+                    val targetWidth = 1080
+                    val targetHeight = (page.height.toFloat() / page.width.toFloat() * targetWidth).toInt().coerceAtLeast(1)
+                    aspect = page.width.toFloat() / page.height.toFloat()
+                    val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(android.graphics.Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    page.close()
+                    bitmap = bmp
+                }
+            } catch (_: Exception) {
+                // Ignore if renderer was closed during navigation/recomposition
             }
         }
     }
@@ -550,6 +638,7 @@ private fun CodeViewerContent(
     content: String,
     language: String,
     fileName: String,
+    allowCopy: Boolean,
 ) {
     val context = LocalContext.current
     var darkMode by remember { mutableStateOf(true) }
@@ -603,29 +692,29 @@ private fun CodeViewerContent(
                         tint = iconTint,
                     )
                 }
-                IconButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText(fileName, content))
-                        Toast.makeText(context, R.string.copied_code, Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.testTag("code_copy_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = stringResource(R.string.copy_code),
-                        tint = iconTint,
-                    )
+                if (allowCopy) {
+                    IconButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText(fileName, content))
+                            Toast.makeText(context, R.string.copied_code, Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.testTag("code_copy_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = stringResource(R.string.copy_code),
+                            tint = iconTint,
+                        )
+                    }
                 }
             }
         }
 
         val horizontalScroll = rememberScrollState()
-        SelectionContainer(modifier = Modifier.fillMaxSize()) {
+        val listContent: @Composable () -> Unit = {
             LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (!softWrap) Modifier.horizontalScroll(horizontalScroll) else Modifier),
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = 12.dp, horizontal = 10.dp),
             ) {
                 itemsIndexed(lines) { idx, rawLine ->
@@ -633,7 +722,10 @@ private fun CodeViewerContent(
                         highlightCodeLine(rawLine, language, darkMode)
                     }
                     Row(
-                        modifier = Modifier.padding(vertical = 1.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (!softWrap) Modifier.horizontalScroll(horizontalScroll) else Modifier)
+                            .padding(vertical = 1.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         Text(
@@ -654,11 +746,23 @@ private fun CodeViewerContent(
                 }
             }
         }
+        if (allowCopy) {
+            SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                listContent()
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                listContent()
+            }
+        }
     }
 }
 
 @Composable
-private fun NotesViewerContent(content: String) {
+private fun NotesViewerContent(
+    content: String,
+    allowCopy: Boolean,
+) {
     var fontSizeSp by remember { mutableIntStateOf(16) }
     val lines = remember(content) { content.replace("\r\n", "\n").split('\n') }
 
@@ -693,7 +797,7 @@ private fun NotesViewerContent(content: String) {
             }
         }
 
-        SelectionContainer(modifier = Modifier.fillMaxSize()) {
+        val notesBody: @Composable () -> Unit = {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -781,7 +885,33 @@ private fun NotesViewerContent(content: String) {
                         )
                     }
                 }
+                if (inCodeFence && codeBuffer.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = CodeDarkBg,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = codeBuffer.toString().trimEnd('\n'),
+                            fontFamily = MonoFontFamily,
+                            fontSize = (fontSizeSp - 2).coerceAtLeast(11).sp,
+                            color = Color(0xFFE2E8F0),
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(14.dp),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(24.dp))
+            }
+        }
+        if (allowCopy) {
+            SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                notesBody()
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                notesBody()
             }
         }
     }
@@ -792,6 +922,7 @@ private fun ExternalFallbackContent(
     document: StudyDocument,
     cachedFile: File?,
     reason: String,
+    isAdmin: Boolean,
 ) {
     val context = LocalContext.current
     Column(
@@ -810,7 +941,7 @@ private fun ExternalFallbackContent(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Rounded.Description,
+                imageVector = if (isAdmin) Icons.Rounded.Description else Icons.Rounded.Lock,
                 contentDescription = null,
                 tint = CobaltPrimary,
                 modifier = Modifier.size(36.dp),
@@ -824,30 +955,36 @@ private fun ExternalFallbackContent(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = reason,
+            text = if (isAdmin) {
+                reason
+            } else {
+                "External downloads and Google Drive links are disabled in strict in-app study mode."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(20.dp))
-        Button(
-            onClick = {
-                if (cachedFile != null && cachedFile.exists()) {
-                    openLocalCachedFile(context, cachedFile, document.mimeType)
-                } else {
-                    openInExternalBrowser(context, document.driveWebViewLink)
-                }
-            },
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.heightIn(min = 48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.open_in_drive))
+        if (isAdmin) {
+            Spacer(Modifier.height(20.dp))
+            Button(
+                onClick = {
+                    if (cachedFile != null && cachedFile.exists()) {
+                        openLocalCachedFile(context, cachedFile, document.mimeType)
+                    } else {
+                        openInExternalBrowser(context, document.driveWebViewLink)
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.open_in_drive))
+            }
         }
     }
 }

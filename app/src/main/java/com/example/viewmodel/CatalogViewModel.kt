@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AppConfig
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
+import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
 import com.example.data.StudySubject
@@ -38,6 +39,21 @@ class CatalogViewModel(
 
     private val _userProfile = MutableStateFlow<UserProfile?>(null)
     val userProfile: StateFlow<UserProfile?> = _userProfile.asStateFlow()
+
+    private val _userProfileLoaded = MutableStateFlow(false)
+    val userProfileLoaded: StateFlow<Boolean> = _userProfileLoaded.asStateFlow()
+
+    val portalConfig: StateFlow<PortalConfig> = catalogRepository.observePortalConfig()
+        .catch { error ->
+            val firestoreError = extractFirestoreError(error)
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(PortalConfig())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = PortalConfig(),
+        )
 
     private val _homeSearchQuery = MutableStateFlow("")
     val homeSearchQuery: StateFlow<String> = _homeSearchQuery.asStateFlow()
@@ -154,11 +170,65 @@ class CatalogViewModel(
                 .catch { error ->
                     val firestoreError = extractFirestoreError(error)
                     if (firestoreError == null && error is CancellationException) throw error
+                    _userProfileLoaded.value = true
                 }
                 .collect { profile ->
                     _userProfile.value = profile
+                    _userProfileLoaded.value = true
                 }
         }
+    }
+
+    suspend fun saveStudentRegistration(
+        fullName: String,
+        branch: String,
+        email: String,
+        phoneNumber: String,
+        address: String,
+    ): Result<Unit> {
+        val result = catalogRepository.saveStudentRegistration(
+            fullName = fullName,
+            branch = branch,
+            email = email,
+            phoneNumber = phoneNumber,
+            address = address,
+        )
+        result.onSuccess {
+            _messages.tryEmit("Student registration saved")
+        }
+        return result
+    }
+
+    suspend fun acceptTerms(version: Long): Result<Unit> {
+        return catalogRepository.acceptTerms(version)
+    }
+
+    suspend fun savePortalConfig(
+        greetingTitle: String,
+        greetingMessage: String,
+        showGreetingPopup: Boolean,
+        termsTitle: String,
+        termsContent: String,
+        requireReacceptance: Boolean,
+    ): Result<Unit> {
+        val current = portalConfig.value
+        val nextVersion = if (requireReacceptance) {
+            (current.termsVersion + 1L).coerceAtLeast(1L)
+        } else {
+            current.termsVersion.coerceAtLeast(1L)
+        }
+        val result = catalogRepository.savePortalConfig(
+            greetingTitle = greetingTitle,
+            greetingMessage = greetingMessage,
+            showGreetingPopup = showGreetingPopup,
+            termsTitle = termsTitle,
+            termsContent = termsContent,
+            nextTermsVersion = nextVersion,
+        )
+        result.onSuccess {
+            _messages.tryEmit("Portal greeting & Terms updated")
+        }
+        return result
     }
 
     fun updateHomeSearch(query: String) {

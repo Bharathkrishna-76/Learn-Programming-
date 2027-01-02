@@ -234,13 +234,28 @@ class DriveRepository {
             val targetFile = File(cacheDir, "${document.driveFileId}_$safeName")
 
             if (!forceRefresh && targetFile.exists() && targetFile.length() > 0L) {
-                return@withContext Result.success(targetFile)
+                val validCached = !document.fileExtension.equals("pdf", ignoreCase = true) ||
+                    targetFile.inputStream().use { stream ->
+                        val header = ByteArray(4)
+                        stream.read(header) == 4 && String(header, Charsets.US_ASCII) == "%PDF"
+                    }
+                if (validCached) {
+                    return@withContext Result.success(targetFile)
+                } else {
+                    targetFile.delete()
+                }
             }
 
             val baseUrl = document.driveDownloadUrl.ifBlank {
                 "https://drive.google.com/uc?export=download&id=${document.driveFileId}"
             }
             val bytes = fetchDriveBytes(baseUrl, document.driveFileId)
+            if (document.fileExtension.equals("pdf", ignoreCase = true)) {
+                val prefix = bytes.take(5).toByteArray().toString(Charsets.US_ASCII)
+                if (!prefix.startsWith("%PDF")) {
+                    throw IOException("This PDF is not publicly accessible in Google Drive yet.")
+                }
+            }
             targetFile.writeBytes(bytes)
             Result.success(targetFile)
         } catch (e: CancellationException) {

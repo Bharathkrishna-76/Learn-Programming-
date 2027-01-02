@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -29,24 +30,32 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.PortalConfig
 import com.example.data.StudySubject
 import com.example.data.SubjectCardItem
 import com.example.data.UiState
+import com.example.data.timeOfDayGreeting
 import com.example.ui.components.CampusEmptyState
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.SubjectCard
+import com.example.ui.theme.CobaltContainer
+import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CoralSecondary
+import com.example.ui.theme.OnCobaltContainer
 
 @Composable
 fun SubjectsHomeScreen(
@@ -59,8 +68,10 @@ fun SubjectsHomeScreen(
     onUploadClick: () -> Unit,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    portalConfig: PortalConfig = PortalConfig(),
 ) {
     val firstName = displayName.trim().substringBefore(" ").ifBlank { "there" }
+    val greetingPrefix = remember { timeOfDayGreeting() }
 
     val fontScale = LocalDensity.current.fontScale
 
@@ -78,8 +89,8 @@ fun SubjectsHomeScreen(
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             modifier = Modifier
-                .fillMaxSize()
                 .widthIn(max = 1080.dp)
+                .fillMaxSize()
                 .testTag("subjects_grid"),
             contentPadding = PaddingValues(
                 start = 16.dp,
@@ -99,7 +110,7 @@ fun SubjectsHomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Hey, $firstName",
+                                text = "$greetingPrefix, $firstName",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -114,6 +125,48 @@ fun SubjectsHomeScreen(
                             )
                         }
                         RoleBadge(isAdmin = isAdmin)
+                    }
+
+                    if (portalConfig.greetingMessage.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = CobaltContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("opening_greeting_card"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WavingHand,
+                                    contentDescription = null,
+                                    tint = CobaltPrimary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = portalConfig.greetingTitle.ifBlank { "Welcome" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = OnCobaltContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = portalConfig.greetingMessage,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OnCobaltContainer.copy(alpha = 0.88f),
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     OutlinedTextField(

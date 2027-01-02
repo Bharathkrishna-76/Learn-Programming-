@@ -102,8 +102,8 @@ fun SubjectDocumentsScreen(
 
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .fillMaxSize(),
         ) {
             // Vibrant Subject Header Banner (only Top + Horizontal insets so bottom bar space isn't added to header)
             Box(
@@ -298,7 +298,10 @@ fun SubjectDocumentsScreen(
                                 }
                             } else if (searchQuery.isNotBlank()) {
                                 {
-                                    Button(onClick = { searchQuery = "" }) {
+                                    Button(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) {
                                         Text("Clear search")
                                     }
                                 }
