@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,13 +28,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -41,6 +49,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,14 +63,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.StudyDocument
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.ui.components.CampusEmptyState
 import com.example.ui.components.DocumentListItem
+import com.example.ui.components.FolderCard
 import com.example.ui.components.subjectIconFor
+import com.example.ui.theme.CobaltContainer
+import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CoralSecondary
+import com.example.ui.theme.SubjectVisuals
 import com.example.ui.theme.subjectVisualFor
 
 @Composable
@@ -70,26 +86,70 @@ fun SubjectDocumentsScreen(
     isAdmin: Boolean,
     onBack: () -> Unit,
     onOpenDocument: (StudyDocument) -> Unit,
-    onUploadToSubject: (StudySubject) -> Unit,
+    onUploadToSubject: (StudySubject, StudyFolder?) -> Unit,
     onEditDocument: (StudyDocument) -> Unit,
     onToggleVisibility: (StudyDocument) -> Unit,
     onDeleteDocument: (StudyDocument) -> Unit,
     modifier: Modifier = Modifier,
+    folders: List<StudyFolder> = emptyList(),
+    onCreateFolder: (subjectId: String, name: String, colorKey: String) -> Unit = { _, _, _ -> },
 ) {
-    BackHandler(onBack = onBack)
-
+    var selectedFolder by remember(subject.id) { mutableStateOf<StudyFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    val visual = subjectVisualFor(subject.colorKey)
-    val icon = remember(subject.id, subject.name) { subjectIconFor(subject) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var newFolderColor by remember(subject.id) { mutableStateOf(subject.colorKey) }
 
-    val filtered = remember(documents, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) documents
-        else documents.filter {
+    val handleBack = {
+        if (selectedFolder != null) {
+            selectedFolder = null
+        } else {
+            onBack()
+        }
+    }
+    BackHandler(onBack = handleBack)
+
+    val activeFolder = selectedFolder
+    val activeColorKey = activeFolder?.colorKey ?: subject.colorKey
+    val visual = subjectVisualFor(activeColorKey)
+    val subjectIcon = remember(subject.id, subject.name) { subjectIconFor(subject) }
+
+    val subjectFolders = remember(folders, subject.id) {
+        folders.filter { it.subjectId == subject.id }
+    }
+    val docCountsByFolder = remember(documents) {
+        documents.filter { it.folderId.isNotBlank() }.groupingBy { it.folderId }.eachCount()
+    }
+
+    val q = searchQuery.trim().lowercase()
+    val visibleFolders = remember(subjectFolders, activeFolder, q) {
+        if (activeFolder != null) emptyList()
+        else if (q.isEmpty()) subjectFolders
+        else subjectFolders.filter { it.name.lowercase().contains(q) }
+    }
+
+    val visibleDocs = remember(documents, activeFolder, q) {
+        val scoped = if (activeFolder != null) {
+            documents.filter { it.folderId == activeFolder.id }
+        } else if (q.isNotEmpty()) {
+            documents
+        } else {
+            documents.filter { it.folderId.isBlank() }
+        }
+
+        if (q.isEmpty()) scoped
+        else scoped.filter {
             it.title.lowercase().contains(q) ||
                 it.description.lowercase().contains(q) ||
-                it.fileName.lowercase().contains(q)
+                it.fileName.lowercase().contains(q) ||
+                it.folderName.lowercase().contains(q)
         }
+    }
+
+    val headerCount = if (activeFolder != null) {
+        docCountsByFolder[activeFolder.id] ?: 0
+    } else {
+        documents.size
     }
 
     BoxWithConstraints(
@@ -105,7 +165,6 @@ fun SubjectDocumentsScreen(
                 .widthIn(max = 760.dp)
                 .fillMaxSize(),
         ) {
-            // Vibrant Subject Header Banner (only Top + Horizontal insets so bottom bar space isn't added to header)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -142,12 +201,12 @@ fun SubjectDocumentsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         IconButton(
-                            onClick = onBack,
+                            onClick = handleBack,
                             modifier = Modifier.testTag("subject_back_button"),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Back to subjects",
+                                contentDescription = if (activeFolder != null) "Back to ${subject.name}" else "Back to subjects",
                                 tint = Color.White,
                             )
                         }
@@ -156,7 +215,7 @@ fun SubjectDocumentsScreen(
                             color = Color.White.copy(alpha = 0.22f),
                         ) {
                             Text(
-                                text = if (documents.size == 1) "1 material" else "${documents.size} materials",
+                                text = if (headerCount == 1) "1 material" else "$headerCount materials",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color.White,
                                 maxLines = 1,
@@ -178,7 +237,7 @@ fun SubjectDocumentsScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = icon,
+                                imageVector = if (activeFolder != null) Icons.Rounded.Folder else subjectIcon,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(if (compactHeight) 24.dp else 30.dp),
@@ -186,7 +245,7 @@ fun SubjectDocumentsScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = subject.name,
+                                text = activeFolder?.name ?: subject.name,
                                 style = if (compactHeight) {
                                     MaterialTheme.typography.headlineMedium
                                 } else {
@@ -196,9 +255,14 @@ fun SubjectDocumentsScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (subject.description.isNotBlank() && !compactHeight) {
+                            val subtitle = if (activeFolder != null) {
+                                "Folder inside ${subject.name}"
+                            } else {
+                                subject.description
+                            }
+                            if (subtitle.isNotBlank() && !compactHeight) {
                                 Text(
-                                    text = subject.description,
+                                    text = subtitle,
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color.White.copy(alpha = 0.88f),
                                     maxLines = 2,
@@ -232,7 +296,7 @@ fun SubjectDocumentsScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                text = "Search in ${subject.name}…",
+                                text = "Search in ${activeFolder?.name ?: subject.name}…",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -268,35 +332,109 @@ fun SubjectDocumentsScreen(
                     Spacer(Modifier.height(6.dp))
                 }
 
-                if (filtered.isEmpty()) {
+                if (activeFolder == null && (visibleFolders.isNotEmpty() || (isAdmin && q.isEmpty()))) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp, bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Folders",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (isAdmin) {
+                                Surface(
+                                    onClick = {
+                                        newFolderName = ""
+                                        newFolderColor = subject.colorKey
+                                        showCreateFolderDialog = true
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    color = CobaltContainer,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("create_folder_button"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CreateNewFolder,
+                                            contentDescription = null,
+                                            tint = CobaltPrimary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "New folder",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = CobaltPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    items(visibleFolders, key = { "folder_${it.id}" }) { folder ->
+                        FolderCard(
+                            folder = folder,
+                            documentCount = docCountsByFolder[folder.id] ?: 0,
+                            onClick = { selectedFolder = folder },
+                        )
+                    }
+                }
+
+                if (visibleDocs.isNotEmpty() && visibleFolders.isNotEmpty() && activeFolder == null) {
+                    item {
+                        Text(
+                            text = "Files in ${subject.name}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
+
+                if (visibleDocs.isEmpty() && visibleFolders.isEmpty()) {
                     item {
                         CampusEmptyState(
-                            title = if (searchQuery.isBlank()) "No materials yet" else "No matches found",
-                            subtitle = if (searchQuery.isBlank()) {
+                            title = if (q.isEmpty()) "No materials yet" else "No matches found",
+                            subtitle = if (q.isEmpty()) {
                                 if (isAdmin) {
-                                    "Tap Upload below to add study files for ${subject.name} to your Google Drive."
+                                    "Tap Upload below to add study files for ${activeFolder?.name ?: subject.name} to your Google Drive."
                                 } else {
-                                    "Your instructor hasn't uploaded materials for ${subject.name} yet."
+                                    "Your instructor hasn't uploaded materials for ${activeFolder?.name ?: subject.name} yet."
                                 }
                             } else {
                                 "Try a different keyword to find your document."
                             },
-                            action = if (isAdmin && searchQuery.isBlank()) {
+                            action = if (isAdmin && q.isEmpty()) {
                                 {
                                     Button(
-                                        onClick = { onUploadToSubject(subject) },
+                                        onClick = { onUploadToSubject(subject, activeFolder) },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("empty_subject_upload_button"),
                                     ) {
                                         Text(
-                                            text = "Upload to ${subject.name}",
+                                            text = "Upload to ${activeFolder?.name ?: subject.name}",
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
-                            } else if (searchQuery.isNotBlank()) {
+                            } else if (q.isNotEmpty()) {
                                 {
                                     Button(
                                         onClick = { searchQuery = "" },
@@ -309,7 +447,7 @@ fun SubjectDocumentsScreen(
                         )
                     }
                 } else {
-                    items(filtered, key = { it.id }) { doc ->
+                    items(visibleDocs, key = { it.id }) { doc ->
                         DocumentListItem(
                             document = doc,
                             accentColor = visual.start,
@@ -326,7 +464,7 @@ fun SubjectDocumentsScreen(
 
         if (isAdmin) {
             ExtendedFloatingActionButton(
-                onClick = { onUploadToSubject(subject) },
+                onClick = { onUploadToSubject(subject, activeFolder) },
                 containerColor = CoralSecondary,
                 contentColor = Color.White,
                 shape = RoundedCornerShape(18.dp),
@@ -346,5 +484,102 @@ fun SubjectDocumentsScreen(
                     .testTag("subject_upload_fab"),
             )
         }
+    }
+
+    if (showCreateFolderDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateFolderDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.CreateNewFolder,
+                    contentDescription = null,
+                    tint = CobaltPrimary,
+                )
+            },
+            title = { Text("New folder card") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Create a separate folder card inside ${subject.name} to organize notes or units.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it.take(60) },
+                        label = { Text("Folder name") },
+                        placeholder = { Text("e.g., Unit 1, OOP, Practice Sets") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dialog_folder_name_input"),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SubjectVisuals.forEach { swatch ->
+                            val selected = swatch.key == newFolderColor
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { newFolderColor = swatch.key },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch.start)
+                                        .then(
+                                            if (selected) Modifier.border(3.dp, Color.White, CircleShape)
+                                            else Modifier
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = "Selected color",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = newFolderName.trim()
+                        if (trimmed.isNotEmpty()) {
+                            onCreateFolder(subject.id, trimmed, newFolderColor)
+                            showCreateFolderDialog = false
+                        }
+                    },
+                    enabled = newFolderName.trim().isNotEmpty(),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("dialog_create_folder_confirm"),
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCreateFolderDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }

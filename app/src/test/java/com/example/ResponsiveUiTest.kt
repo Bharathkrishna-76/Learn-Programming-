@@ -26,22 +26,30 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ApkDownloadState
 import com.example.data.AppConfig
 import com.example.data.AppReleaseInfo
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
+import com.example.data.FeedbackMessage
+import com.example.data.NetworkQuality
 import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.data.SubjectCardItem
 import com.example.data.UiState
 import com.example.data.UpdateCheckState
 import com.example.data.UserProfile
+import com.example.ui.components.NetworkStatusBanner
+import com.example.ui.screens.AdminFeedbackInboxScreen
 import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.MaintenanceScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.StudentFeedbackDialog
 import com.example.ui.screens.StudentRegistrationScreen
 import com.example.ui.screens.SubjectDocumentsScreen
 import com.example.ui.screens.SubjectsHomeScreen
@@ -84,6 +92,9 @@ class ResponsiveUiTest {
         STUDENT_REG,
         TERMS_GATE,
         ADMIN_CUSTOMIZE,
+        ADMIN_INBOX,
+        MAINTENANCE,
+        NETWORK_LOW,
         UPLOAD_FILE,
         UPLOAD_NOTE_NEW_SUBJECT,
         VIEWER_NOTES,
@@ -278,6 +289,28 @@ class ResponsiveUiTest {
             description = "Memory hierarchy, pipelining, assembly labs & study guides",
         )
 
+        val sampleFolders = listOf(
+            StudyFolder(
+                id = "fld_1",
+                subjectId = "python",
+                name = "Algorithms & Recursion",
+                slug = "algorithms-recursion",
+                colorKey = "teal",
+            )
+        )
+        val sampleFeedback = listOf(
+            FeedbackMessage(
+                id = "msg_1",
+                userId = "student_1",
+                senderName = "Aarav Sharma",
+                senderEmail = "aarav.sharma@college.edu",
+                branch = "CSE",
+                category = "bug",
+                message = "Please add dark mode highlight for Python tuple notes.",
+                status = "open",
+                appVersion = "2.3.1",
+            )
+        )
         val samplePortalConfig = PortalConfig(
             greetingTitle = "Midterm Prep Week",
             greetingMessage = "Welcome! All updated lecture PDFs and study guides are live inside the secure reader.",
@@ -285,6 +318,8 @@ class ResponsiveUiTest {
             termsTitle = "CampusVault Student Terms",
             termsContent = PortalConfig.DEFAULT_TERMS_CONTENT,
             termsVersion = 2L,
+            maintenanceMode = false,
+            maintenanceMessage = "Scheduled upgrade in progress. Back shortly!",
         )
         val sampleStudentProfile = UserProfile(
             id = "student_1",
@@ -326,21 +361,24 @@ class ResponsiveUiTest {
                         TestScreen.SUBJECT_DOCS -> SubjectDocumentsScreen(
                             subject = subject,
                             documents = docs,
+                            folders = sampleFolders,
                             isAdmin = true,
                             onBack = {},
                             onOpenDocument = {},
-                            onUploadToSubject = {},
+                            onUploadToSubject = { _, _ -> },
                             onEditDocument = {},
                             onToggleVisibility = {},
                             onDeleteDocument = {},
+                            onCreateFolder = { _, _, _ -> },
                         )
                         TestScreen.SUBJECT_DOCS_EMPTY -> SubjectDocumentsScreen(
                             subject = subject,
                             documents = emptyList(),
+                            folders = emptyList(),
                             isAdmin = true,
                             onBack = {},
                             onOpenDocument = {},
-                            onUploadToSubject = {},
+                            onUploadToSubject = { _, _ -> },
                             onEditDocument = {},
                             onToggleVisibility = {},
                             onDeleteDocument = {},
@@ -372,6 +410,13 @@ class ResponsiveUiTest {
                             onConnectDrive = {},
                             onSignOut = {},
                             portalConfig = samplePortalConfig,
+                            apkDownloadState = ApkDownloadState.Downloading(
+                                tagName = "v2.4.0",
+                                progressFraction = 0.62f,
+                                downloadedBytes = 6_200_000L,
+                                totalBytes = 10_000_000L,
+                            ),
+                            openFeedbackCount = 1,
                         )
                         TestScreen.PROFILE_STUDENT -> ProfileScreen(
                             displayName = "Aarav Sharma",
@@ -409,13 +454,27 @@ class ResponsiveUiTest {
                         )
                         TestScreen.ADMIN_CUSTOMIZE -> AdminPortalSettingsScreen(
                             currentConfig = samplePortalConfig,
-                            onSaveConfig = { _, _, _, _, _, _ -> Result.success(Unit) },
+                            onSaveConfig = { _, _, _, _, _, _, _, _ -> Result.success(Unit) },
                             onBack = {},
+                        )
+                        TestScreen.ADMIN_INBOX -> AdminFeedbackInboxScreen(
+                            messages = sampleFeedback,
+                            onMarkReviewed = {},
+                            onDeleteMessage = {},
+                            onBack = {},
+                        )
+                        TestScreen.MAINTENANCE -> MaintenanceScreen(
+                            message = "Scheduled upgrade in progress. Back shortly!",
+                            onSignOut = {},
+                        )
+                        TestScreen.NETWORK_LOW -> NetworkStatusBanner(
+                            quality = NetworkQuality.LOW,
                         )
                         TestScreen.UPLOAD_FILE -> UploadScreen(
                             uiState = uploadFileVm.uiState.value,
                             viewModel = uploadFileVm,
                             availableSubjects = sampleSubjects(),
+                            availableFolders = sampleFolders,
                             onDriveAuthorized = {},
                             onBack = {},
                             onCompleted = {},
@@ -424,6 +483,7 @@ class ResponsiveUiTest {
                             uiState = uploadNoteVm.uiState.value,
                             viewModel = uploadNoteVm,
                             availableSubjects = sampleSubjects(),
+                            availableFolders = sampleFolders,
                             onDriveAuthorized = {},
                             onBack = {},
                             onCompleted = {},
@@ -531,6 +591,11 @@ class ResponsiveUiTest {
                 "Subject docs search (scale=$scale)",
             )
             assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("folder_card_fld_1"),
+                "Folder card fld_1 (scale=$scale)",
+                lazyScrollTag = "folder_card_fld_1",
+            )
+            assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("document_card_doc_1"),
                 "Document card doc_1 (scale=$scale)",
                 lazyScrollTag = "document_card_doc_1",
@@ -562,7 +627,7 @@ class ResponsiveUiTest {
                 lazyScrollTag = "document_card_doc_1",
             )
 
-            // 5. ProfileScreen (Admin)
+            // 5. ProfileScreen (Admin + Animated APK download progress + Feedback inbox button)
             activeScreen = TestScreen.PROFILE
             composeRule.waitForIdle()
             assertWithinRootAndVisible(composeRule.onNodeWithText("Profile"), "Profile title (scale=$scale)")
@@ -577,16 +642,21 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
             assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_feedback_inbox_button"),
+                "Admin feedback inbox button (scale=$scale)",
+                lazyScrollTag = "admin_feedback_inbox_button",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("view_terms_button"),
                 "Read Terms button (scale=$scale)",
                 lazyScrollTag = "view_terms_button",
                 minTouchTargetDp = 48f,
             )
             assertWithinRootAndVisible(
-                composeRule.onNodeWithTag("profile_download_update_button"),
-                "Download update button (scale=$scale)",
-                lazyScrollTag = "profile_download_update_button",
-                minTouchTargetDp = 48f,
+                composeRule.onNodeWithTag("apk_download_progress"),
+                "Animated APK download progress (scale=$scale)",
+                lazyScrollTag = "apk_download_progress",
             )
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("sign_out_button"),
@@ -595,7 +665,7 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 5b. ProfileScreen (Student)
+            // 5b. ProfileScreen (Student + Feedback button)
             activeScreen = TestScreen.PROFILE_STUDENT
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
@@ -607,6 +677,12 @@ class ResponsiveUiTest {
                 composeRule.onNodeWithTag("edit_student_details_button"),
                 "Edit student details button (scale=$scale)",
                 lazyScrollTag = "edit_student_details_button",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("student_feedback_button"),
+                "Student feedback button (scale=$scale)",
+                lazyScrollTag = "student_feedback_button",
                 minTouchTargetDp = 48f,
             )
 
@@ -679,13 +755,23 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 5e. AdminPortalSettingsScreen
+            // 5e. AdminPortalSettingsScreen (+ maintenance switch & message)
             activeScreen = TestScreen.ADMIN_CUSTOMIZE
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("admin_portal_back_button"),
                 "Admin portal back button (scale=$scale)",
                 minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_maintenance_switch"),
+                "Admin maintenance switch (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_maintenance_message_input"),
+                "Admin maintenance message input (scale=$scale)",
+                scrollIntoView = true,
             )
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("admin_greeting_title_input"),
@@ -704,13 +790,60 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 6. UploadScreen (File mode)
+            // 5f. AdminFeedbackInboxScreen
+            activeScreen = TestScreen.ADMIN_INBOX
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("admin_inbox_back_button"),
+                "Admin inbox back button (scale=$scale)",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("feedback_item_msg_1"),
+                "Feedback item msg_1 (scale=$scale)",
+                lazyScrollTag = "feedback_item_msg_1",
+            )
+
+            // 5g. MaintenanceScreen
+            activeScreen = TestScreen.MAINTENANCE
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("maintenance_custom_message"),
+                "Maintenance message card (scale=$scale)",
+                scrollIntoView = true,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("maintenance_sign_out_button"),
+                "Maintenance sign out button (scale=$scale)",
+                scrollIntoView = true,
+                minTouchTargetDp = 48f,
+            )
+
+            // 5h. NetworkStatusBanner
+            activeScreen = TestScreen.NETWORK_LOW
+            composeRule.waitForIdle()
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("network_low_banner"),
+                "Low internet animated banner (scale=$scale)",
+            )
+
+            // 6. UploadScreen (File mode + Folder dropdown)
             activeScreen = TestScreen.UPLOAD_FILE
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("mode_file_button"),
                 "Mode file button (scale=$scale)",
                 minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("mode_note_button"),
+                "Mode note button (scale=$scale)",
+                minTouchTargetDp = 48f,
+            )
+            assertWithinRootAndVisible(
+                composeRule.onNodeWithTag("folder_dropdown"),
+                "Folder dropdown field (scale=$scale)",
+                scrollIntoView = true,
             )
             assertWithinRootAndVisible(
                 composeRule.onNodeWithTag("pick_file_surface"),
@@ -750,7 +883,7 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
 
-            // 8. ViewerScreen (Notes + Info sheet, Student mode: no Drive top button, no Share/Drive buttons)
+            // 8. ViewerScreen (In-app only: no Info "i", no Reload, no Drive top button)
             activeScreen = TestScreen.VIEWER_NOTES
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
@@ -759,24 +892,11 @@ class ResponsiveUiTest {
                 minTouchTargetDp = 48f,
             )
             composeRule.onNodeWithTag("viewer_external_button").assertDoesNotExist()
-            assertWithinRootAndVisible(
-                composeRule.onNodeWithTag("viewer_info_button"),
-                "Viewer info button (scale=$scale)",
-                minTouchTargetDp = 48f,
-            )
+            composeRule.onNodeWithTag("viewer_info_button").assertDoesNotExist()
+            composeRule.onNodeWithTag("viewer_refresh_button").assertDoesNotExist()
             assertWithinRootAndVisible(
                 composeRule.onNodeWithText("Coroutines & Flow Guide"),
                 "Notes heading (scale=$scale)",
-            )
-            composeRule.onNodeWithTag("viewer_info_button").performClick()
-            composeRule.waitForIdle()
-            assertTrue(
-                "Details bottom sheet should display uploader name (scale=$scale)",
-                composeRule.onAllNodesWithText("Prof. Alexandros Konstantinidis").fetchSemanticsNodes().isNotEmpty(),
-            )
-            assertTrue(
-                "Details bottom sheet should display screenshot/download lock notice (scale=$scale)",
-                composeRule.onAllNodesWithText("Protected Reader · Screenshots & downloads disabled").fetchSemanticsNodes().isNotEmpty(),
             )
 
             // 9. ViewerScreen (Code - Admin allows copy)
@@ -799,7 +919,7 @@ class ResponsiveUiTest {
             composeRule.onNodeWithTag("code_copy_button").assertDoesNotExist()
             composeRule.onNodeWithTag("viewer_external_button").assertDoesNotExist()
 
-            // 10. ViewerScreen (External fallback - Student sees in-app restriction, no Drive button)
+            // 10. ViewerScreen (Strict in-app only message when external/unsupported)
             activeScreen = TestScreen.VIEWER_EXTERNAL
             composeRule.waitForIdle()
             assertWithinRootAndVisible(
@@ -807,9 +927,9 @@ class ResponsiveUiTest {
                 "External fallback file name (scale=$scale)",
             )
             assertTrue(
-                "Student external fallback should explain Drive download restriction",
+                "Strict in-app fallback should disable external browser previews",
                 composeRule.onAllNodesWithText(
-                    "External downloads and Google Drive links are disabled in strict in-app study mode."
+                    "Documents open strictly inside the CampusVault in-app preview. This file type cannot be rendered inline and external browser previews are disabled."
                 ).fetchSemanticsNodes().isNotEmpty(),
             )
 
@@ -895,6 +1015,35 @@ class ResponsiveUiTest {
             initialFontScale = 1.0f,
             expectFourColumnsOnDefaultFont = true,
         )
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun studentFeedbackDialog_320dp_rendersAndHasAccessibleSendButton() {
+        val sampleFeedback = listOf(
+            FeedbackMessage(
+                id = "msg_1",
+                userId = "student_1",
+                senderName = "Aarav Sharma",
+                senderEmail = "aarav.sharma@college.edu",
+                branch = "CSE",
+                category = "bug",
+                message = "Please add dark mode highlight for Python tuple notes.",
+                status = "open",
+                appVersion = "2.3.1",
+            )
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                StudentFeedbackDialog(
+                    recentMessages = sampleFeedback,
+                    onDismiss = {},
+                    onSubmit = { _, _ -> Result.success(Unit) },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("feedback_message_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("feedback_send_button").assertIsDisplayed()
     }
 
     @Test

@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Engineering
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WavingHand
 import androidx.compose.material3.Button
@@ -52,9 +54,11 @@ import com.example.data.timeOfDayGreeting
 import com.example.ui.components.CampusEmptyState
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.SubjectCard
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CoralSecondary
+import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.OnCobaltContainer
 
 @Composable
@@ -69,6 +73,7 @@ fun SubjectsHomeScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     portalConfig: PortalConfig = PortalConfig(),
+    onFeedbackClick: () -> Unit = {},
 ) {
     val firstName = displayName.trim().substringBefore(" ").ifBlank { "there" }
     val greetingPrefix = remember { timeOfDayGreeting() }
@@ -124,7 +129,56 @@ fun SubjectsHomeScreen(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        RoleBadge(isAdmin = isAdmin)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (!isAdmin) {
+                                IconButton(
+                                    onClick = onFeedbackClick,
+                                    modifier = Modifier.testTag("home_feedback_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Forum,
+                                        contentDescription = "Send feedback or report a bug",
+                                        tint = CobaltPrimary,
+                                    )
+                                }
+                            }
+                            RoleBadge(isAdmin = isAdmin)
+                        }
+                    }
+
+                    if (isAdmin && portalConfig.maintenanceMode) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = AmberContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_maintenance_active_banner"),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Engineering,
+                                    contentDescription = "Maintenance active",
+                                    tint = OnAmberContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Text(
+                                    text = "Maintenance mode is ON — students on all versions are seeing the pause screen.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OnAmberContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
                     }
 
                     if (portalConfig.greetingMessage.isNotBlank()) {

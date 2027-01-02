@@ -3,10 +3,8 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -17,8 +15,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,11 +24,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,28 +38,20 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TextDecrease
 import androidx.compose.material.icons.rounded.TextIncrease
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -97,11 +83,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.StudyDocument
-import com.example.ui.components.formatFileSize
-import com.example.ui.components.formatShortDate
 import com.example.ui.components.highlightCodeLine
 import com.example.ui.components.parseInlineMarkdown
 import com.example.ui.theme.CobaltContainer
@@ -122,7 +105,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ViewerScreen(
     document: StudyDocument,
@@ -134,7 +116,6 @@ fun ViewerScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
-    var showInfoSheet by remember { mutableStateOf(false) }
 
     LaunchedEffect(document.id, document.driveFileId) {
         viewModel.loadDocument(context, document, forceRefresh = false)
@@ -146,7 +127,7 @@ fun ViewerScreen(
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // Viewer Top Bar
+        // Clean In-App Reader Top Bar (no Info "i", no Reload, no external Drive links)
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shadowElevation = 2.dp,
@@ -168,39 +149,30 @@ fun ViewerScreen(
                     )
                 }
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
                     Text(
                         text = document.title,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    val subLabel = buildString {
+                        append(document.subjectName.ifBlank { document.fileName })
+                        if (document.folderName.isNotBlank()) {
+                            append(" · ")
+                            append(document.folderName)
+                        }
+                    }
                     Text(
-                        text = document.subjectName.ifBlank { document.fileName },
+                        text = subLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                IconButton(
-                    onClick = { viewModel.loadDocument(context, document, forceRefresh = true) },
-                    modifier = Modifier.testTag("viewer_refresh_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Reload document",
-                    )
-                }
-
-                IconButton(
-                    onClick = { showInfoSheet = true },
-                    modifier = Modifier.testTag("viewer_info_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = "Document details",
                     )
                 }
             }
@@ -244,12 +216,7 @@ fun ViewerScreen(
                     )
                 }
                 is ViewerContentState.ExternalReady -> {
-                    ExternalFallbackContent(
-                        document = document,
-                        cachedFile = viewerState.file,
-                        reason = viewerState.reason,
-                        isAdmin = isAdmin,
-                    )
+                    InAppPreviewUnavailableContent(document = document)
                 }
                 is ViewerContentState.Error -> {
                     Column(
@@ -271,155 +238,18 @@ fun ViewerScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        Button(
+                            onClick = { viewModel.loadDocument(context, document, forceRefresh = true) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("viewer_retry_button"),
                         ) {
-                            Button(
-                                onClick = { viewModel.loadDocument(context, document, forceRefresh = true) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("viewer_retry_button"),
-                            ) {
-                                Text(stringResource(R.string.retry))
-                            }
-                            if (isAdmin) {
-                                Button(
-                                    onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                ) {
-                                    Text(stringResource(R.string.open_in_drive))
-                                }
-                            }
+                            Text(stringResource(R.string.retry))
                         }
                     }
                 }
             }
         }
-    }
-
-    if (showInfoSheet) {
-        ModalBottomSheet(onDismissRequest = { showInfoSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .navigationBarsPadding()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = document.title,
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-                if (document.description.isNotBlank()) {
-                    Text(
-                        text = document.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                DetailRow("Subject", document.subjectName)
-                DetailRow("File name", document.fileName)
-                if (document.sizeBytes > 0L) DetailRow("Size", formatFileSize(document.sizeBytes))
-                if (document.uploaderName.isNotBlank()) DetailRow("Uploaded by", document.uploaderName)
-                if (document.createdAt != null) DetailRow("Added", formatShortDate(document.createdAt.toDate()))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = CobaltContainer,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = null,
-                            tint = CobaltPrimary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Protected Reader · Screenshots & downloads disabled",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = OnCobaltContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-                if (isAdmin) {
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { shareDriveLink(context, document) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(min = 128.dp)
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = stringResource(R.string.share_file),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Button(
-                            onClick = { openInExternalBrowser(context, document.driveWebViewLink) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .widthIn(min = 128.dp)
-                                .heightIn(min = 48.dp),
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = "Drive",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun DetailRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.End,
-            modifier = Modifier.weight(1f),
-        )
     }
 }
 
@@ -918,13 +748,9 @@ private fun NotesViewerContent(
 }
 
 @Composable
-private fun ExternalFallbackContent(
+private fun InAppPreviewUnavailableContent(
     document: StudyDocument,
-    cachedFile: File?,
-    reason: String,
-    isAdmin: Boolean,
 ) {
-    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -941,7 +767,7 @@ private fun ExternalFallbackContent(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = if (isAdmin) Icons.Rounded.Description else Icons.Rounded.Lock,
+                imageVector = Icons.Rounded.Lock,
                 contentDescription = null,
                 tint = CobaltPrimary,
                 modifier = Modifier.size(36.dp),
@@ -955,68 +781,10 @@ private fun ExternalFallbackContent(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = if (isAdmin) {
-                reason
-            } else {
-                "External downloads and Google Drive links are disabled in strict in-app study mode."
-            },
+            text = "Documents open strictly inside the CampusVault in-app preview. This file type cannot be rendered inline and external browser previews are disabled.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (isAdmin) {
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = {
-                    if (cachedFile != null && cachedFile.exists()) {
-                        openLocalCachedFile(context, cachedFile, document.mimeType)
-                    } else {
-                        openInExternalBrowser(context, document.driveWebViewLink)
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.open_in_drive))
-            }
-        }
     }
-}
-
-private fun openInExternalBrowser(context: Context, url: String) {
-    if (url.isBlank()) return
-    try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "No app available to open this link.", Toast.LENGTH_SHORT).show()
-    }
-}
-
-private fun openLocalCachedFile(context: Context, file: File, mimeType: String) {
-    try {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mimeType.ifBlank { "*/*" })
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        Toast.makeText(context, "No viewer app found for this file.", Toast.LENGTH_SHORT).show()
-    }
-}
-
-private fun shareDriveLink(context: Context, doc: StudyDocument) {
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, doc.title)
-        putExtra(Intent.EXTRA_TEXT, "${doc.title}\n${doc.driveWebViewLink}")
-    }
-    context.startActivity(Intent.createChooser(shareIntent, "Share study material"))
 }

@@ -1,6 +1,8 @@
 package com.example.ui.navigation
 
 import android.app.Activity
+import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -12,14 +14,17 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.GridView
@@ -43,6 +48,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,20 +78,29 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.extractDriveTokenFromIntent
+import com.example.auth.findActivity
 import com.example.auth.requestDriveAuthorization
 import com.example.auth.signOut
+import com.example.data.ApkDownloadState
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
+import com.example.data.NetworkMonitor
+import com.example.data.NetworkQuality
 import com.example.data.StudyDocument
 import com.example.data.StudySubject
 import com.example.data.UiState
 import com.example.data.UpdateCheckState
 import com.example.data.UpdateRepository
 import com.example.data.timeOfDayGreeting
+import com.example.ui.components.ApkDownloadProgressIndicator
+import com.example.ui.components.NetworkStatusBanner
+import com.example.ui.screens.AdminFeedbackInboxScreen
 import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.MaintenanceScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.StudentFeedbackDialog
 import com.example.ui.screens.StudentRegistrationScreen
 import com.example.ui.screens.SubjectDocumentsScreen
 import com.example.ui.screens.SubjectsHomeScreen
@@ -94,12 +109,15 @@ import com.example.ui.screens.UploadScreen
 import com.example.ui.screens.ViewerScreen
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.SuccessContainer
+import com.example.ui.theme.SuccessMint
 import com.example.viewmodel.CatalogViewModel
 import com.example.viewmodel.UploadViewModel
 import com.example.viewmodel.ViewerViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private enum class MainTab(
@@ -125,6 +143,7 @@ private sealed interface ActiveOverlay {
     data object EditStudentDetails : ActiveOverlay
     data object ViewTerms : ActiveOverlay
     data object AdminCustomize : ActiveOverlay
+    data object AdminFeedbackInbox : ActiveOverlay
 }
 
 @Composable
@@ -133,12 +152,29 @@ fun CampusVaultApp() {
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val updateRepository = remember(context) { UpdateRepository(context) }
+    val networkMonitor = remember(context) { NetworkMonitor(context) }
     val configuredRepo = remember(updateRepository) { updateRepository.getConfiguredRepo() }
 
+    val networkQuality by networkMonitor.observeNetworkQuality()
+        .collectAsStateWithLifecycle(initialValue = NetworkQuality.ONLINE)
+
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var isVerifiedAdmin by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    var apkDownloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var lastCheckMs by remember { mutableLongStateOf(0L) }
+
+    val activity = remember(context) { context.findActivity() }
+    LaunchedEffect(currentUser?.uid, isVerifiedAdmin, activity) {
+        val window = activity?.window ?: return@LaunchedEffect
+        if (currentUser != null && isVerifiedAdmin) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     fun triggerUpdateCheck(silentIfUpToDate: Boolean) {
         if (configuredRepo.isBlank()) {
@@ -168,9 +204,31 @@ fun CampusVaultApp() {
         }
     }
 
+    fun startInAppApkDownload(url: String, tagName: String) {
+        if (downloadJob?.isActive == true) return
+        downloadJob = scope.launch {
+            updateRepository.downloadApk(url, tagName).collect { state ->
+                apkDownloadState = state
+                if (state is ApkDownloadState.ReadyToInstall) {
+                    UpdateRepository.launchApkInstaller(context, state.apkFile)
+                        .onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                err.localizedMessage ?: "Allow installing updates and tap Install.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                }
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
             currentUser = auth.currentUser
+            if (auth.currentUser == null) {
+                isVerifiedAdmin = false
+            }
         }
         Firebase.auth.addAuthStateListener(listener)
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
@@ -192,28 +250,58 @@ fun CampusVaultApp() {
     val user = currentUser
     var suppressUpdateDialog by remember { mutableStateOf(false) }
 
-    if (user == null) {
-        suppressUpdateDialog = false
-        AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
-    } else {
-        key(user.uid) {
-            AuthenticatedShell(
-                uid = user.uid,
-                displayName = user.displayName.orEmpty(),
-                email = user.email.orEmpty(),
-                photoUrl = user.photoUrl?.toString(),
-                currentVersion = updateRepository.currentVersionName(),
-                configuredGithubRepo = configuredRepo,
-                updateState = updateState,
-                onCheckForUpdates = { triggerUpdateCheck(silentIfUpToDate = false) },
-                onDownloadUpdate = { url -> UpdateRepository.openReleaseDownload(context, url) },
-                onSuppressUpdateDialog = { suppressUpdateDialog = it },
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (user == null) {
+            suppressUpdateDialog = false
+            isVerifiedAdmin = false
+            AuthScreen(onAuthSuccess = { currentUser = Firebase.auth.currentUser })
+        } else {
+            key(user.uid) {
+                AuthenticatedShell(
+                    uid = user.uid,
+                    displayName = user.displayName.orEmpty(),
+                    email = user.email.orEmpty(),
+                    photoUrl = user.photoUrl?.toString(),
+                    currentVersion = updateRepository.currentVersionName(),
+                    configuredGithubRepo = configuredRepo,
+                    updateState = updateState,
+                    apkDownloadState = apkDownloadState,
+                    onCheckForUpdates = { triggerUpdateCheck(silentIfUpToDate = false) },
+                    onDownloadUpdate = { url ->
+                        val tag = (updateState as? UpdateCheckState.UpdateAvailable)?.release?.tagName
+                            ?: "latest"
+                        startInAppApkDownload(url, tag)
+                    },
+                    onInstallDownloadedApk = { apkFile ->
+                        UpdateRepository.launchApkInstaller(context, apkFile)
+                            .onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.localizedMessage ?: "Unable to open installer.",
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                    },
+                    onSuppressUpdateDialog = { suppressUpdateDialog = it },
+                    onAdminResolved = { admin -> isVerifiedAdmin = admin },
+                )
+            }
+        }
+
+        if (networkQuality != NetworkQuality.ONLINE) {
+            NetworkStatusBanner(
+                quality = networkQuality,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 4.dp),
             )
         }
     }
 
     val availableUpdate = (updateState as? UpdateCheckState.UpdateAvailable)?.release
     if (!suppressUpdateDialog && availableUpdate != null && dismissedUpdateTag != availableUpdate.tagName) {
+        val dlState = apkDownloadState
         AlertDialog(
             onDismissRequest = { dismissedUpdateTag = availableUpdate.tagName },
             icon = {
@@ -227,7 +315,7 @@ fun CampusVaultApp() {
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         text = "A new version of CampusVault is ready (installed: v${updateRepository.currentVersionName()}).",
@@ -241,19 +329,89 @@ fun CampusVaultApp() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+
+                    when (dlState) {
+                        is ApkDownloadState.Downloading -> {
+                            ApkDownloadProgressIndicator(
+                                tagName = dlState.tagName,
+                                progressFraction = dlState.progressFraction,
+                                downloadedBytes = dlState.downloadedBytes,
+                                totalBytes = dlState.totalBytes,
+                            )
+                        }
+                        is ApkDownloadState.ReadyToInstall -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SuccessContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "Update ${dlState.tagName} downloaded! Tap Install Now to upgrade.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SuccessMint,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
+                        }
+                        is ApkDownloadState.Error -> {
+                            Text(
+                                text = dlState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        ApkDownloadState.Idle -> Unit
+                    }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        dismissedUpdateTag = availableUpdate.tagName
-                        UpdateRepository.openReleaseDownload(context, availableUpdate.apkDownloadUrl)
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("dialog_download_update_button"),
-                ) {
-                    Text("Update")
+                when (dlState) {
+                    is ApkDownloadState.Downloading -> {
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dialog_download_update_button"),
+                        ) {
+                            Text("Downloading…")
+                        }
+                    }
+                    is ApkDownloadState.ReadyToInstall -> {
+                        Button(
+                            onClick = {
+                                UpdateRepository.launchApkInstaller(context, dlState.apkFile)
+                                    .onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.localizedMessage ?: "Allow installing updates and retry.",
+                                            Toast.LENGTH_LONG,
+                                        ).show()
+                                    }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dialog_install_update_button"),
+                        ) {
+                            Text("Install Now")
+                        }
+                    }
+                    else -> {
+                        Button(
+                            onClick = {
+                                startInAppApkDownload(
+                                    availableUpdate.apkDownloadUrl,
+                                    availableUpdate.tagName,
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dialog_download_update_button"),
+                        ) {
+                            Text("Download & Install")
+                        }
+                    }
                 }
             },
             dismissButton = {
@@ -261,7 +419,7 @@ fun CampusVaultApp() {
                     onClick = { dismissedUpdateTag = availableUpdate.tagName },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("Later")
+                    Text(if (dlState is ApkDownloadState.Downloading) "Hide" else "Later")
                 }
             },
         )
@@ -277,9 +435,12 @@ private fun AuthenticatedShell(
     currentVersion: String,
     configuredGithubRepo: String,
     updateState: UpdateCheckState,
+    apkDownloadState: ApkDownloadState,
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
+    onInstallDownloadedApk: (java.io.File) -> Unit,
     onSuppressUpdateDialog: (Boolean) -> Unit,
+    onAdminResolved: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -313,31 +474,41 @@ private fun AuthenticatedShell(
     val userProfile by catalogViewModel.userProfile.collectAsStateWithLifecycle()
     val userProfileLoaded by catalogViewModel.userProfileLoaded.collectAsStateWithLifecycle()
     val portalConfig by catalogViewModel.portalConfig.collectAsStateWithLifecycle()
+    val feedbackMessages by catalogViewModel.feedbackMessages.collectAsStateWithLifecycle()
     val homeSearch by catalogViewModel.homeSearchQuery.collectAsStateWithLifecycle()
     val allSearch by catalogViewModel.allSearchQuery.collectAsStateWithLifecycle()
     val subjectCardsState by catalogViewModel.subjectCardsState.collectAsStateWithLifecycle()
+    val allFolders by catalogViewModel.foldersState.collectAsStateWithLifecycle()
     val documentsState by catalogViewModel.documentsState.collectAsStateWithLifecycle()
     val uploadUiState by uploadViewModel.uiState.collectAsStateWithLifecycle()
     val viewerState by viewerViewModel.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isAdmin) {
+        onAdminResolved(isAdmin)
+    }
 
     var currentTab by remember { mutableStateOf(MainTab.SUBJECTS) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
     var docPendingDelete by remember { mutableStateOf<StudyDocument?>(null) }
     var greetingPopupDismissed by remember(uid) { mutableStateOf(false) }
+    var showFeedbackDialog by remember(uid) { mutableStateOf(false) }
+
+    val inMaintenance = !isAdmin && portalConfig.maintenanceMode
 
     val onboardingCompleted = isAdmin || (
         userProfileLoaded &&
             userProfile?.registrationCompleted == true &&
             (userProfile?.acceptedTermsVersion ?: 0L) >= portalConfig.termsVersion
         )
-    val shouldShowGreetingDialog = onboardingCompleted &&
+    val shouldShowGreetingDialog = !inMaintenance &&
+        onboardingCompleted &&
         overlay == ActiveOverlay.None &&
         portalConfig.showGreetingPopup &&
         !greetingPopupDismissed &&
         portalConfig.greetingMessage.isNotBlank()
 
-    LaunchedEffect(onboardingCompleted, shouldShowGreetingDialog) {
-        onSuppressUpdateDialog(!onboardingCompleted || shouldShowGreetingDialog)
+    LaunchedEffect(inMaintenance, onboardingCompleted, shouldShowGreetingDialog) {
+        onSuppressUpdateDialog(inMaintenance || !onboardingCompleted || shouldShowGreetingDialog)
     }
 
     val allSubjects = remember(subjectCardsState) {
@@ -366,6 +537,14 @@ private fun AuthenticatedShell(
         catalogViewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message)
         }
+    }
+
+    if (inMaintenance) {
+        MaintenanceScreen(
+            message = portalConfig.maintenanceMessage,
+            onSignOut = { signOut(credentialManager, scope) },
+        )
+        return
     }
 
     if (!isAdmin && !userProfileLoaded) {
@@ -419,25 +598,30 @@ private fun AuthenticatedShell(
             val subjectDocs = remember(allDocs, active.subject.id) {
                 allDocs.filter { it.subjectId == active.subject.id }
             }
+            val subjectFolders = remember(allFolders, active.subject.id) {
+                allFolders.filter { it.subjectId == active.subject.id }
+            }
             SubjectDocumentsScreen(
                 subject = active.subject,
                 documents = subjectDocs,
+                folders = subjectFolders,
                 isAdmin = isAdmin,
                 onBack = { overlay = ActiveOverlay.None },
                 onOpenDocument = { doc ->
                     catalogViewModel.recordDocumentOpened(doc.id)
                     overlay = ActiveOverlay.Viewer(doc, returnToSubject = active.subject)
                 },
-                onUploadToSubject = { subject ->
-                    uploadViewModel.initForNew(subject)
+                onUploadToSubject = { subject, folder ->
+                    uploadViewModel.initForNew(subject, folder)
                     overlay = ActiveOverlay.Upload(subject, editingDoc = null, returnToSubject = active.subject)
                 },
                 onEditDocument = { doc ->
-                    uploadViewModel.initForEdit(doc, allSubjects)
+                    uploadViewModel.initForEdit(doc, allSubjects, allFolders)
                     overlay = ActiveOverlay.Upload(active.subject, editingDoc = doc, returnToSubject = active.subject)
                 },
                 onToggleVisibility = catalogViewModel::toggleVisibility,
                 onDeleteDocument = { docPendingDelete = it },
+                onCreateFolder = catalogViewModel::createFolder,
             )
         }
         is ActiveOverlay.Viewer -> {
@@ -457,6 +641,7 @@ private fun AuthenticatedShell(
                 uiState = uploadUiState,
                 viewModel = uploadViewModel,
                 availableSubjects = allSubjects,
+                availableFolders = allFolders,
                 onDriveAuthorized = { catalogViewModel.markDriveConnected(true) },
                 onBack = {
                     val backSubject = active.returnToSubject
@@ -493,6 +678,14 @@ private fun AuthenticatedShell(
             AdminPortalSettingsScreen(
                 currentConfig = portalConfig,
                 onSaveConfig = catalogViewModel::savePortalConfig,
+                onBack = { overlay = ActiveOverlay.None },
+            )
+        }
+        ActiveOverlay.AdminFeedbackInbox -> {
+            AdminFeedbackInboxScreen(
+                messages = feedbackMessages,
+                onMarkReviewed = catalogViewModel::markFeedbackReviewed,
+                onDeleteMessage = catalogViewModel::deleteFeedbackMessage,
                 onBack = { overlay = ActiveOverlay.None },
             )
         }
@@ -598,6 +791,7 @@ private fun AuthenticatedShell(
                                     },
                                     onRetry = { catalogViewModel.updateHomeSearch(homeSearch) },
                                     portalConfig = portalConfig,
+                                    onFeedbackClick = { showFeedbackDialog = true },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -613,7 +807,7 @@ private fun AuthenticatedShell(
                                         overlay = ActiveOverlay.Viewer(doc, returnToSubject = null)
                                     },
                                     onEditDocument = { doc ->
-                                        uploadViewModel.initForEdit(doc, allSubjects)
+                                        uploadViewModel.initForEdit(doc, allSubjects, allFolders)
                                         overlay = ActiveOverlay.Upload(null, editingDoc = doc, returnToSubject = null)
                                     },
                                     onToggleVisibility = catalogViewModel::toggleVisibility,
@@ -633,8 +827,10 @@ private fun AuthenticatedShell(
                                     currentVersion = currentVersion,
                                     configuredGithubRepo = configuredGithubRepo,
                                     updateState = updateState,
+                                    apkDownloadState = apkDownloadState,
                                     onCheckForUpdates = onCheckForUpdates,
                                     onDownloadUpdate = onDownloadUpdate,
+                                    onInstallDownloadedApk = onInstallDownloadedApk,
                                     onConnectDrive = {
                                         requestDriveAuthorization(
                                             context = context,
@@ -658,6 +854,9 @@ private fun AuthenticatedShell(
                                     onEditStudentDetails = { overlay = ActiveOverlay.EditStudentDetails },
                                     onOpenTerms = { overlay = ActiveOverlay.ViewTerms },
                                     onOpenAdminCustomize = { overlay = ActiveOverlay.AdminCustomize },
+                                    onOpenFeedback = { showFeedbackDialog = true },
+                                    openFeedbackCount = feedbackMessages.count { it.status == "open" },
+                                    onOpenFeedbackInbox = { overlay = ActiveOverlay.AdminFeedbackInbox },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -666,6 +865,21 @@ private fun AuthenticatedShell(
                 }
             }
         }
+    }
+
+    if (showFeedbackDialog && !isAdmin) {
+        StudentFeedbackDialog(
+            recentMessages = feedbackMessages,
+            onDismiss = { showFeedbackDialog = false },
+            onSubmit = { category, msg ->
+                catalogViewModel.submitFeedbackMessage(
+                    category = category,
+                    message = msg,
+                    fallbackName = displayName,
+                    fallbackEmail = email,
+                )
+            },
+        )
     }
 
     if (shouldShowGreetingDialog) {

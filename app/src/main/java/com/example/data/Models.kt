@@ -44,12 +44,28 @@ data class StudySubject(
 
 @Keep
 @IgnoreExtraProperties
+data class StudyFolder(
+    @DocumentId val id: String = "",
+    val subjectId: String = "",
+    val name: String = "",
+    val slug: String = "",
+    val colorKey: String = "cobalt",
+    val visibility: String = AppConfig.VISIBILITY_PUBLISHED,
+    val sortOrder: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
+
+@Keep
+@IgnoreExtraProperties
 data class StudyDocument(
     @DocumentId val id: String = "",
     val title: String = "",
     val description: String = "",
     val subjectId: String = "",
     val subjectName: String = "",
+    val folderId: String = "",
+    val folderName: String = "",
     val fileName: String = "",
     val fileExtension: String = "",
     val mimeType: String = "application/octet-stream",
@@ -135,12 +151,16 @@ data class PortalConfig(
     val termsTitle: String = "CampusVault Terms & Conditions",
     val termsContent: String = DEFAULT_TERMS_CONTENT,
     val termsVersion: Long = 1L,
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = DEFAULT_MAINTENANCE_MESSAGE,
     val updatedByUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     companion object {
         const val DOC_ID = "default"
+        const val DEFAULT_MAINTENANCE_MESSAGE =
+            "CampusVault is currently undergoing scheduled maintenance. Please check back shortly."
         const val DEFAULT_TERMS_CONTENT =
             "1. Academic Use Only: All lecture notes, PDFs, code guides, and handouts in CampusVault are provided strictly for personal academic study.\n\n" +
                 "2. No Downloads or Redistribution: Study documents open exclusively inside the secure in-app reader. Downloading, copying, sharing external links, or redistributing materials is prohibited.\n\n" +
@@ -148,6 +168,22 @@ data class PortalConfig(
                 "4. Accurate Student Registration: Students must provide valid Name, Branch, Mail ID, Phone Number, and Address details for portal access."
     }
 }
+
+@Keep
+@IgnoreExtraProperties
+data class FeedbackMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val senderName: String = "",
+    val senderEmail: String = "",
+    val branch: String = "",
+    val category: String = "bug",
+    val message: String = "",
+    val appVersion: String = "",
+    val status: String = "open",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+)
 
 fun timeOfDayGreeting(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)): String {
     return when (hourOfDay) {
@@ -160,6 +196,11 @@ fun timeOfDayGreeting(hourOfDay: Int = Calendar.getInstance().get(Calendar.HOUR_
 
 data class SubjectCardItem(
     val subject: StudySubject,
+    val documentCount: Int,
+)
+
+data class FolderCardItem(
+    val folder: StudyFolder,
     val documentCount: Int,
 )
 
@@ -249,5 +290,11 @@ object StarterSubjects {
             .trim('-')
             .take(56)
         return cleaned.ifBlank { "subject-${System.currentTimeMillis()}" }
+    }
+
+    fun folderDocId(subjectId: String, folderName: String): String {
+        val folderSlug = slugify(folderName).take(56)
+        val combined = "${subjectId.take(60)}__${folderSlug}"
+        return combined.take(128)
     }
 }

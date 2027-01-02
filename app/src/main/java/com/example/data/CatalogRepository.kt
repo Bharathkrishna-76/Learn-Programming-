@@ -77,6 +77,33 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeFolders(includeDrafts: Boolean): Flow<List<StudyFolder>> = flow {
+        val uid = requireUserId()
+        val path = "folders"
+        val query = if (includeDrafts && isVerifiedAdminEmail()) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("visibility", AppConfig.VISIBILITY_PUBLISHED)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        StudyFolder::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedWith(compareBy<StudyFolder> { it.sortOrder }.thenBy { it.name.lowercase() })
+                }
+                .catch { error ->
+                    val firestoreError = extractFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeDocuments(includeDrafts: Boolean): Flow<List<StudyDocument>> = flow {
         val uid = requireUserId()
         val path = "documents"
@@ -308,6 +335,8 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         termsTitle: String,
         termsContent: String,
         nextTermsVersion: Long,
+        maintenanceMode: Boolean,
+        maintenanceMessage: String,
     ): Result<Unit> {
         val path = "portal_config/${PortalConfig.DOC_ID}"
         return try {
@@ -316,6 +345,9 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             val cleanGreetingMessage = greetingMessage.trim().take(400)
             val cleanTermsTitle = termsTitle.trim().take(100)
             val cleanTermsContent = termsContent.trim().take(5000)
+            val cleanMaintenanceMessage = maintenanceMessage.trim()
+                .ifBlank { PortalConfig.DEFAULT_MAINTENANCE_MESSAGE }
+                .take(500)
 
             require(cleanGreetingTitle.isNotEmpty()) { "Greeting title is required." }
             require(cleanGreetingMessage.isNotEmpty()) { "Greeting message is required." }
@@ -334,6 +366,8 @@ class CatalogRepository(private val db: FirebaseFirestore) {
                         "termsTitle" to cleanTermsTitle,
                         "termsContent" to cleanTermsContent,
                         "termsVersion" to safeVersion,
+                        "maintenanceMode" to maintenanceMode,
+                        "maintenanceMessage" to cleanMaintenanceMessage,
                         "updatedByUid" to uid,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp(),
@@ -348,6 +382,8 @@ class CatalogRepository(private val db: FirebaseFirestore) {
                         "termsTitle" to cleanTermsTitle,
                         "termsContent" to cleanTermsContent,
                         "termsVersion" to safeVersion,
+                        "maintenanceMode" to maintenanceMode,
+                        "maintenanceMessage" to cleanMaintenanceMessage,
                         "updatedByUid" to uid,
                         "updatedAt" to FieldValue.serverTimestamp(),
                     )
@@ -358,6 +394,114 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeFeedbackMessages(): Flow<List<FeedbackMessage>> = flow {
+        val uid = requireUserId()
+        val path = "feedback_messages"
+        val query = if (isVerifiedAdminEmail()) {
+            db.collection(path)
+        } else {
+            db.collection(path).whereEqualTo("userId", uid)
+        }
+        emitAll(
+            query.snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        FeedbackMessage::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                    ).sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = extractFirestoreError(error)
+                    if (firestoreError == null && error is CancellationException) throw error
+                    if (auth.currentUser?.uid == uid) {
+                        handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    suspend fun submitFeedbackMessage(
+        category: String,
+        message: String,
+        senderName: String,
+        senderEmail: String,
+        branch: String,
+        appVersion: String,
+    ): Result<Unit> {
+        var docPath = "feedback_messages"
+        return try {
+            val uid = requireUserId()
+            val cleanMessage = message.trim().take(1000)
+            require(cleanMessage.isNotEmpty()) { "Please write your message before sending." }
+            val cleanCategory = category.lowercase().let {
+                if (it in setOf("bug", "feature", "update", "other")) it else "other"
+            }
+            val cleanSender = senderName.trim()
+                .ifBlank { auth.currentUser?.displayName?.trim().orEmpty() }
+                .ifBlank { "Student" }
+                .take(120)
+
+            val docRef = db.collection("feedback_messages").document()
+            docPath = docRef.path
+            val payload = mapOf<String, Any?>(
+                "userId" to uid,
+                "senderName" to cleanSender,
+                "senderEmail" to senderEmail.trim().take(160).takeIf { it.isNotBlank() },
+                "branch" to branch.trim().take(80).takeIf { it.isNotBlank() },
+                "category" to cleanCategory,
+                "message" to cleanMessage,
+                "appVersion" to appVersion.trim().take(40).takeIf { it.isNotBlank() },
+                "status" to "open",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            ).filterValues { it != null }
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markFeedbackReviewed(messageId: String): Result<Unit> {
+        val path = "feedback_messages/$messageId"
+        return try {
+            requireUserId()
+            require(messageId.isNotBlank()) { "Message ID is required." }
+            db.collection("feedback_messages").document(messageId)
+                .update(
+                    mapOf(
+                        "status" to "reviewed",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteFeedbackMessage(messageId: String): Result<Unit> {
+        val path = "feedback_messages/$messageId"
+        return try {
+            requireUserId()
+            require(messageId.isNotBlank()) { "Message ID is required." }
+            db.collection("feedback_messages").document(messageId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -439,6 +583,67 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun ensureFolderExists(
+        subjectId: String,
+        name: String,
+        colorKey: String,
+        sortOrder: Long = 0L,
+    ): Result<StudyFolder> {
+        val cleanSubjectId = subjectId.trim().take(128)
+        val cleanName = name.trim().take(60)
+        if (cleanSubjectId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Subject ID cannot be empty."))
+        }
+        if (cleanName.isBlank()) {
+            return Result.failure(IllegalArgumentException("Folder name cannot be empty."))
+        }
+        val slug = StarterSubjects.slugify(cleanName).take(60)
+        val folderDocId = StarterSubjects.folderDocId(cleanSubjectId, cleanName)
+        val path = "folders/$folderDocId"
+        return try {
+            requireUserId()
+            val docRef = db.collection("folders").document(folderDocId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                val parsed = existing.toObject(
+                    StudyFolder::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
+                )
+                if (parsed != null) return Result.success(parsed)
+            }
+
+            val safeColor = colorKey.ifBlank { "cobalt" }
+            val safeSort = sortOrder.coerceIn(0L, 1000L)
+            val payload = mapOf(
+                "subjectId" to cleanSubjectId,
+                "name" to cleanName,
+                "slug" to slug,
+                "colorKey" to safeColor,
+                "visibility" to AppConfig.VISIBILITY_PUBLISHED,
+                "sortOrder" to safeSort,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(
+                StudyFolder(
+                    id = folderDocId,
+                    subjectId = cleanSubjectId,
+                    name = cleanName,
+                    slug = slug,
+                    colorKey = safeColor,
+                    visibility = AppConfig.VISIBILITY_PUBLISHED,
+                    sortOrder = safeSort,
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun createDocumentRecord(doc: StudyDocument): Result<String> {
         var docPath = "documents"
         return try {
@@ -451,11 +656,20 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             val docRef = db.collection("documents").document()
             docPath = docRef.path
 
+            val cleanFolderId = doc.folderId.trim().take(128).takeIf { it.isNotBlank() }
+            val cleanFolderName = if (cleanFolderId != null) {
+                doc.folderName.trim().take(60).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+
             val payload = mapOf<String, Any?>(
                 "title" to doc.title.trim().take(140),
                 "description" to doc.description.trim().take(1000).takeIf { it.isNotEmpty() },
                 "subjectId" to doc.subjectId.take(128),
                 "subjectName" to doc.subjectName.trim().take(60),
+                "folderId" to cleanFolderId,
+                "folderName" to cleanFolderName,
                 "fileName" to doc.fileName.trim().take(200),
                 "fileExtension" to doc.fileExtension.trim().lowercase().take(20),
                 "mimeType" to doc.mimeType.trim().ifBlank { "application/octet-stream" }.take(150),
@@ -491,6 +705,8 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         description: String,
         subjectId: String,
         subjectName: String,
+        folderId: String = "",
+        folderName: String = "",
         visibility: String,
     ): Result<Unit> {
         val path = "documents/$docId"
@@ -499,11 +715,16 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             require(docId.isNotBlank()) { "Document ID is required." }
             require(title.trim().isNotEmpty()) { "Title cannot be empty." }
 
+            val cleanFolderId = folderId.trim().take(128)
+            val cleanFolderName = if (cleanFolderId.isNotBlank()) folderName.trim().take(60) else ""
+
             val updates = mapOf<String, Any>(
                 "title" to title.trim().take(140),
                 "description" to description.trim().take(1000),
                 "subjectId" to subjectId.take(128),
                 "subjectName" to subjectName.trim().take(60),
+                "folderId" to cleanFolderId,
+                "folderName" to cleanFolderName,
                 "visibility" to if (visibility == AppConfig.VISIBILITY_DRAFT) {
                     AppConfig.VISIBILITY_DRAFT
                 } else {

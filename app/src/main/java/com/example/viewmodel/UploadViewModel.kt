@@ -11,6 +11,7 @@ import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +41,10 @@ data class UploadUiState(
     val creatingNewSubject: Boolean = false,
     val newSubjectName: String = "",
     val newSubjectColorKey: String = "cobalt",
+    val selectedFolder: StudyFolder? = null,
+    val creatingNewFolder: Boolean = false,
+    val newFolderName: String = "",
+    val newFolderColorKey: String = "teal",
     val published: Boolean = true,
     val uploading: Boolean = false,
     val progressStep: String = "",
@@ -56,13 +61,23 @@ class UploadViewModel(
     private val _uiState = MutableStateFlow(UploadUiState())
     val uiState: StateFlow<UploadUiState> = _uiState.asStateFlow()
 
-    fun initForNew(preselectedSubject: StudySubject?) {
+    fun initForNew(
+        preselectedSubject: StudySubject?,
+        preselectedFolder: StudyFolder? = null,
+    ) {
+        val chosenSubject = preselectedSubject ?: StarterSubjects.defaults.first()
         _uiState.value = UploadUiState(
-            selectedSubject = preselectedSubject ?: StarterSubjects.defaults.first(),
+            selectedSubject = chosenSubject,
+            selectedFolder = preselectedFolder,
+            newFolderColorKey = chosenSubject.colorKey,
         )
     }
 
-    fun initForEdit(doc: StudyDocument, availableSubjects: List<StudySubject>) {
+    fun initForEdit(
+        doc: StudyDocument,
+        availableSubjects: List<StudySubject>,
+        availableFolders: List<StudyFolder> = emptyList(),
+    ) {
         val matchingSubject = availableSubjects.firstOrNull { it.id == doc.subjectId }
             ?: StudySubject(
                 id = doc.subjectId,
@@ -70,11 +85,25 @@ class UploadViewModel(
                 slug = StarterSubjects.slugify(doc.subjectName),
                 colorKey = "cobalt",
             )
+        val matchingFolder = if (doc.folderId.isNotBlank()) {
+            availableFolders.firstOrNull { it.id == doc.folderId }
+                ?: StudyFolder(
+                    id = doc.folderId,
+                    subjectId = doc.subjectId,
+                    name = doc.folderName.ifBlank { doc.folderId },
+                    slug = StarterSubjects.slugify(doc.folderName.ifBlank { doc.folderId }),
+                    colorKey = matchingSubject.colorKey,
+                )
+        } else {
+            null
+        }
         _uiState.value = UploadUiState(
             editingDoc = doc,
             title = doc.title,
             description = doc.description,
             selectedSubject = matchingSubject,
+            selectedFolder = matchingFolder,
+            newFolderColorKey = matchingSubject.colorKey,
             published = doc.visibility == AppConfig.VISIBILITY_PUBLISHED,
         )
     }
@@ -139,16 +168,25 @@ class UploadViewModel(
 
     fun selectSubject(subject: StudySubject) {
         _uiState.update {
+            val clearFolder = if (it.selectedFolder?.subjectId == subject.id) it.selectedFolder else null
             it.copy(
                 selectedSubject = subject,
                 creatingNewSubject = false,
+                selectedFolder = clearFolder,
+                newFolderColorKey = subject.colorKey,
                 errorMessage = null,
             )
         }
     }
 
     fun setCreatingNewSubject(creating: Boolean) {
-        _uiState.update { it.copy(creatingNewSubject = creating, errorMessage = null) }
+        _uiState.update {
+            it.copy(
+                creatingNewSubject = creating,
+                selectedFolder = if (creating) null else it.selectedFolder,
+                errorMessage = null,
+            )
+        }
     }
 
     fun updateNewSubjectName(name: String) {
@@ -157,6 +195,34 @@ class UploadViewModel(
 
     fun updateNewSubjectColor(colorKey: String) {
         _uiState.update { it.copy(newSubjectColorKey = colorKey) }
+    }
+
+    fun selectFolder(folder: StudyFolder?) {
+        _uiState.update {
+            it.copy(
+                selectedFolder = folder,
+                creatingNewFolder = false,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun setCreatingNewFolder(creating: Boolean) {
+        _uiState.update {
+            it.copy(
+                creatingNewFolder = creating,
+                selectedFolder = if (creating) null else it.selectedFolder,
+                errorMessage = null,
+            )
+        }
+    }
+
+    fun updateNewFolderName(name: String) {
+        _uiState.update { it.copy(newFolderName = name.take(60), errorMessage = null) }
+    }
+
+    fun updateNewFolderColor(colorKey: String) {
+        _uiState.update { it.copy(newFolderColorKey = colorKey) }
     }
 
     fun setPublished(published: Boolean) {
@@ -172,6 +238,9 @@ class UploadViewModel(
         if (state.title.trim().isEmpty()) return "Please enter a title."
         if (state.creatingNewSubject && state.newSubjectName.trim().isEmpty()) {
             return "Please enter a name for the new subject."
+        }
+        if (state.creatingNewFolder && state.newFolderName.trim().isEmpty()) {
+            return "Please enter a name for the new folder card."
         }
         if (state.editingDoc == null) {
             if (state.inputMode == UploadInputMode.FILE) {
@@ -209,12 +278,18 @@ class UploadViewModel(
                     _uiState.update { it.copy(uploading = false, errorMessage = e.localizedMessage) }
                     return@launch
                 }
+                val targetFolder = resolveTargetFolder(state, targetSubject).getOrElse { e ->
+                    _uiState.update { it.copy(uploading = false, errorMessage = e.localizedMessage) }
+                    return@launch
+                }
                 val result = catalogRepository.updateDocumentMetadata(
                     docId = editing.id,
                     title = state.title,
                     description = state.description,
                     subjectId = targetSubject.id,
                     subjectName = targetSubject.name,
+                    folderId = targetFolder?.id.orEmpty(),
+                    folderName = targetFolder?.name.orEmpty(),
                     visibility = if (state.published) AppConfig.VISIBILITY_PUBLISHED else AppConfig.VISIBILITY_DRAFT,
                 )
                 result.onSuccess {
@@ -326,12 +401,21 @@ class UploadViewModel(
                     return@launch
                 }
 
+                val targetFolder = resolveTargetFolder(state, targetSubject).getOrElse { e ->
+                    _uiState.update {
+                        it.copy(uploading = false, errorMessage = e.localizedMessage ?: "Could not save folder card.")
+                    }
+                    return@launch
+                }
+
                 // 6. Save catalog document entry in Firestore
                 val doc = StudyDocument(
                     title = state.title.trim(),
                     description = state.description.trim(),
                     subjectId = targetSubject.id,
                     subjectName = targetSubject.name,
+                    folderId = targetFolder?.id.orEmpty(),
+                    folderName = targetFolder?.name.orEmpty(),
                     fileName = uploadResult.fileName,
                     fileExtension = filePayload.extension,
                     mimeType = uploadResult.mimeType,
@@ -383,6 +467,26 @@ class UploadViewModel(
                 description = state.selectedSubject.description,
                 sortOrder = state.selectedSubject.sortOrder,
             )
+        }
+    }
+
+    private suspend fun resolveTargetFolder(
+        state: UploadUiState,
+        subject: StudySubject,
+    ): Result<StudyFolder?> {
+        return when {
+            state.creatingNewFolder -> {
+                catalogRepository.ensureFolderExists(
+                    subjectId = subject.id,
+                    name = state.newFolderName.trim(),
+                    colorKey = state.newFolderColorKey,
+                    sortOrder = 0L,
+                ).map { it }
+            }
+            state.selectedFolder != null && state.selectedFolder.subjectId == subject.id -> {
+                Result.success(state.selectedFolder)
+            }
+            else -> Result.success(null)
         }
     }
 

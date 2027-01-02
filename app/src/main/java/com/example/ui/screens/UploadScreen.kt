@@ -38,7 +38,9 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.auth.extractDriveTokenFromIntent
 import com.example.auth.requestDriveAuthorization
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.ui.components.formatFileSize
 import com.example.ui.theme.CobaltContainer
@@ -101,11 +104,13 @@ fun UploadScreen(
     onBack: () -> Unit,
     onCompleted: (String) -> Unit,
     modifier: Modifier = Modifier,
+    availableFolders: List<StudyFolder> = emptyList(),
 ) {
     BackHandler(enabled = !uiState.uploading, onBack = onBack)
 
     val context = LocalContext.current
     var subjectMenuExpanded by remember { mutableStateOf(false) }
+    var folderMenuExpanded by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -210,48 +215,60 @@ fun UploadScreen(
                                 onClick = { viewModel.setInputMode(UploadInputMode.FILE) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                                 enabled = !uiState.uploading,
+                                icon = {},
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("mode_file_button"),
                             ) {
-                                if (!compactSegments) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AttachFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    if (!compactSegments) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AttachFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Choose File",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Spacer(Modifier.width(6.dp))
                                 }
-                                Text(
-                                    text = "Choose File",
-                                    maxLines = 2,
-                                    textAlign = TextAlign.Center,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                             SegmentedButton(
                                 selected = uiState.inputMode == UploadInputMode.QUICK_NOTE,
                                 onClick = { viewModel.setInputMode(UploadInputMode.QUICK_NOTE) },
                                 shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                                 enabled = !uiState.uploading,
+                                icon = {},
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("mode_note_button"),
                             ) {
-                                if (!compactSegments) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.EditNote,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                                ) {
+                                    if (!compactSegments) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.EditNote,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Write Note",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    Spacer(Modifier.width(6.dp))
                                 }
-                                Text(
-                                    text = "Write Note",
-                                    maxLines = 2,
-                                    textAlign = TextAlign.Center,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                         }
                     }
@@ -531,6 +548,182 @@ fun UploadScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.Check,
                                                 contentDescription = "Selected color",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Separate Folder Card Selector / Creator inside the chosen Subject (e.g., Python)
+                val subjectFolders = remember(availableFolders, uiState.selectedSubject.id, uiState.creatingNewSubject) {
+                    if (uiState.creatingNewSubject) emptyList()
+                    else availableFolders.filter { it.subjectId == uiState.selectedSubject.id }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Folder Card (Optional)",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = {
+                                if (!uiState.uploading) {
+                                    viewModel.setCreatingNewFolder(!uiState.creatingNewFolder)
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = CobaltContainer,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("toggle_new_folder_button"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CreateNewFolder,
+                                    contentDescription = null,
+                                    tint = CobaltPrimary,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = if (uiState.creatingNewFolder) "Pick existing" else "New folder",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CobaltPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    if (!uiState.creatingNewFolder) {
+                        ExposedDropdownMenuBox(
+                            expanded = folderMenuExpanded,
+                            onExpandedChange = { if (!uiState.uploading) folderMenuExpanded = it },
+                        ) {
+                            val selectedFolderLabel = uiState.selectedFolder?.name ?: "Top level (No folder card)"
+                            OutlinedTextField(
+                                value = selectedFolderLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = folderMenuExpanded)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Folder,
+                                        contentDescription = null,
+                                        tint = if (uiState.selectedFolder != null) {
+                                            subjectVisualFor(uiState.selectedFolder.colorKey).start
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .testTag("folder_dropdown"),
+                            )
+                            ExposedDropdownMenu(
+                                expanded = folderMenuExpanded,
+                                onDismissRequest = { folderMenuExpanded = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Top level (No folder card)") },
+                                    onClick = {
+                                        viewModel.selectFolder(null)
+                                        folderMenuExpanded = false
+                                    },
+                                )
+                                subjectFolders.forEach { folder ->
+                                    DropdownMenuItem(
+                                        text = { Text(folder.name) },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(12.dp)
+                                                    .clip(CircleShape)
+                                                    .background(subjectVisualFor(folder.colorKey).start)
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.selectFolder(folder)
+                                            folderMenuExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = uiState.newFolderName,
+                            onValueChange = viewModel::updateNewFolderName,
+                            label = { Text("New folder card name") },
+                            placeholder = { Text("e.g., Unit 1 Basics, OOP, Practice Labs") },
+                            enabled = !uiState.uploading,
+                            singleLine = true,
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_folder_name_input"),
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            SubjectVisuals.forEach { visual ->
+                                val selected = visual.key == uiState.newFolderColorKey
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !uiState.uploading) {
+                                            viewModel.updateNewFolderColor(visual.key)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(visual.start)
+                                            .then(
+                                                if (selected) Modifier.border(3.dp, Color.White, CircleShape)
+                                                else Modifier
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Selected folder color",
                                                 tint = Color.White,
                                                 modifier = Modifier.size(18.dp),
                                             )

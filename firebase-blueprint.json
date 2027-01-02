@@ -65,6 +65,14 @@
           "type": "string",
           "description": "Denormalized display name of the subject."
         },
+        "folderId": {
+          "type": "string",
+          "description": "Optional StudyFolder ID inside the subject (omitted or empty when top-level)."
+        },
+        "folderName": {
+          "type": "string",
+          "description": "Optional denormalized folder card display name (max 60 chars)."
+        },
         "fileName": {
           "type": "string",
           "description": "Original uploaded file name."
@@ -138,6 +146,50 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "StudyFolder": {
+      "title": "StudyFolder",
+      "description": "A separate folder card nested inside a StudySubject (e.g., Python -> Basics, OOP, Projects).",
+      "type": "object",
+      "properties": {
+        "subjectId": {
+          "type": "string",
+          "description": "Parent StudySubject document ID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Folder card display name (1-60 chars)."
+        },
+        "slug": {
+          "type": "string",
+          "description": "Lowercase URL-safe slug for the folder."
+        },
+        "colorKey": {
+          "type": "string",
+          "enum": ["teal", "coral", "amber", "sky", "violet", "magenta", "emerald", "cobalt", "indigo", "rose"],
+          "description": "Palette color token for the folder card surface."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["published", "draft"],
+          "description": "Visibility state; students read only published folders."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display order index (0-1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["subjectId", "name", "slug", "colorKey", "visibility", "sortOrder", "createdAt", "updatedAt"]
     },
     "UserProfile": {
       "title": "UserProfile",
@@ -235,6 +287,14 @@
           "type": "integer",
           "description": "Monotonically increasing Terms version (>= 1)."
         },
+        "maintenanceMode": {
+          "type": "boolean",
+          "description": "When true, terminates/blocks student access across all versions with an animated maintenance screen."
+        },
+        "maintenanceMessage": {
+          "type": "string",
+          "description": "Custom maintenance message configured by Admin (max 500 chars)."
+        },
         "updatedByUid": {
           "type": "string",
           "description": "UID of the admin who last updated portal configuration."
@@ -262,6 +322,58 @@
         "updatedAt"
       ]
     },
+    "FeedbackMessage": {
+      "title": "FeedbackMessage",
+      "description": "Student message to Admin for bug reports, app updates, or feature requests (standard Firestore storage, no E2EE).",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the submitting user."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name or registered name of the student."
+        },
+        "senderEmail": {
+          "type": "string",
+          "description": "Optional email address of the student."
+        },
+        "branch": {
+          "type": "string",
+          "description": "Optional student branch."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["bug", "feature", "update", "other"],
+          "description": "Message category selected by the student."
+        },
+        "message": {
+          "type": "string",
+          "description": "Message body describing the bug, update inquiry, or requested feature."
+        },
+        "appVersion": {
+          "type": "string",
+          "description": "Installed APK version string."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "reviewed"],
+          "description": "Workflow status managed by Admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "senderName", "category", "message", "status", "createdAt", "updatedAt"]
+    },
     "AdminRegistry": {
       "title": "AdminRegistry",
       "description": "Server-managed registry of extra admin UIDs.",
@@ -280,6 +392,10 @@
       "schema": { "$ref": "#/entities/StudySubject" },
       "description": "Shared subject cards for the vertical home grid."
     },
+    "/folders/{folderId}": {
+      "schema": { "$ref": "#/entities/StudyFolder" },
+      "description": "Separate folder cards nested inside subjects."
+    },
     "/documents/{docId}": {
       "schema": { "$ref": "#/entities/StudyDocument" },
       "description": "Shared learning portal catalog metadata linked to admin Google Drive files."
@@ -290,7 +406,11 @@
     },
     "/portal_config/{configId}": {
       "schema": { "$ref": "#/entities/PortalConfig" },
-      "description": "Admin-customizable opening greeting message and Terms & Conditions (doc 'default')."
+      "description": "Admin-customizable opening greeting message, Terms & Conditions, and global Maintenance toggle (doc 'default')."
+    },
+    "/feedback_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/FeedbackMessage" },
+      "description": "Student bug reports, update inquiries, and feature request messages to Admin."
     },
     "/admins/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminRegistry" },

@@ -2,12 +2,15 @@ package com.example.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AppConfig
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
+import com.example.data.FeedbackMessage
 import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
+import com.example.data.StudyFolder
 import com.example.data.StudySubject
 import com.example.data.SubjectCardItem
 import com.example.data.UiState
@@ -55,6 +58,18 @@ class CatalogViewModel(
             initialValue = PortalConfig(),
         )
 
+    val feedbackMessages: StateFlow<List<FeedbackMessage>> = catalogRepository.observeFeedbackMessages()
+        .catch { error ->
+            val firestoreError = extractFirestoreError(error)
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000L),
+            initialValue = emptyList(),
+        )
+
     private val _homeSearchQuery = MutableStateFlow("")
     val homeSearchQuery: StateFlow<String> = _homeSearchQuery.asStateFlow()
 
@@ -87,6 +102,44 @@ class CatalogViewModel(
             if (firestoreError == null && error is CancellationException) throw error
             emit(UiState.Error((firestoreError ?: error).localizedMessage ?: "Failed to load subjects."))
         }
+
+    private val rawFoldersFlow = catalogRepository.observeFolders(
+        includeDrafts = catalogRepository.isVerifiedAdminEmail()
+    )
+        .catch { error ->
+            val firestoreError = extractFirestoreError(error)
+            if (firestoreError == null && error is CancellationException) throw error
+            emit(emptyList())
+        }
+
+    val foldersState: StateFlow<List<StudyFolder>> = combine(
+        rawFoldersFlow,
+        documentsState,
+    ) { remoteFolders, docsState ->
+        val docs = (docsState as? UiState.Success)?.data.orEmpty()
+        val merged = linkedMapOf<String, StudyFolder>()
+        remoteFolders.forEach { folder ->
+            merged[folder.id] = folder
+        }
+        docs.forEach { doc ->
+            if (doc.folderId.isNotBlank() && !merged.containsKey(doc.folderId)) {
+                merged[doc.folderId] = StudyFolder(
+                    id = doc.folderId,
+                    subjectId = doc.subjectId,
+                    name = doc.folderName.ifBlank { doc.folderId },
+                    slug = StarterSubjects.slugify(doc.folderName.ifBlank { doc.folderId }),
+                    colorKey = "cobalt",
+                    visibility = AppConfig.VISIBILITY_PUBLISHED,
+                    sortOrder = 50L,
+                )
+            }
+        }
+        merged.values.sortedWith(compareBy<StudyFolder> { it.sortOrder }.thenBy { it.name.lowercase() })
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000L),
+        initialValue = emptyList(),
+    )
 
     val subjectCardsState: StateFlow<UiState<List<SubjectCardItem>>> = combine(
         subjectsFlow,
@@ -210,6 +263,8 @@ class CatalogViewModel(
         termsTitle: String,
         termsContent: String,
         requireReacceptance: Boolean,
+        maintenanceMode: Boolean,
+        maintenanceMessage: String,
     ): Result<Unit> {
         val current = portalConfig.value
         val nextVersion = if (requireReacceptance) {
@@ -224,11 +279,56 @@ class CatalogViewModel(
             termsTitle = termsTitle,
             termsContent = termsContent,
             nextTermsVersion = nextVersion,
+            maintenanceMode = maintenanceMode,
+            maintenanceMessage = maintenanceMessage,
         )
         result.onSuccess {
-            _messages.tryEmit("Portal greeting & Terms updated")
+            _messages.tryEmit(
+                if (maintenanceMode) "Maintenance mode enabled across all versions"
+                else "Portal settings updated"
+            )
         }
         return result
+    }
+
+    suspend fun submitFeedbackMessage(
+        category: String,
+        message: String,
+        fallbackName: String,
+        fallbackEmail: String,
+    ): Result<Unit> {
+        val profile = _userProfile.value
+        val senderName = profile?.fullName?.ifBlank { profile.displayName }.orEmpty().ifBlank { fallbackName }
+        val senderEmail = profile?.email.orEmpty().ifBlank { fallbackEmail }
+        val branch = profile?.branch.orEmpty()
+        val result = catalogRepository.submitFeedbackMessage(
+            category = category,
+            message = message,
+            senderName = senderName,
+            senderEmail = senderEmail,
+            branch = branch,
+            appVersion = BuildConfig.VERSION_NAME,
+        )
+        result.onSuccess {
+            _messages.tryEmit("Message sent to Admin")
+        }
+        return result
+    }
+
+    fun markFeedbackReviewed(messageId: String) {
+        viewModelScope.launch {
+            catalogRepository.markFeedbackReviewed(messageId)
+                .onSuccess { _messages.tryEmit("Marked as reviewed") }
+                .onFailure { e -> _messages.tryEmit(e.localizedMessage ?: "Failed to update status") }
+        }
+    }
+
+    fun deleteFeedbackMessage(messageId: String) {
+        viewModelScope.launch {
+            catalogRepository.deleteFeedbackMessage(messageId)
+                .onSuccess { _messages.tryEmit("Message removed") }
+                .onFailure { e -> _messages.tryEmit(e.localizedMessage ?: "Failed to delete message") }
+        }
     }
 
     fun updateHomeSearch(query: String) {
@@ -250,6 +350,21 @@ class CatalogViewModel(
         }
     }
 
+    fun createFolder(subjectId: String, name: String, colorKey: String) {
+        viewModelScope.launch {
+            val result = catalogRepository.ensureFolderExists(
+                subjectId = subjectId,
+                name = name,
+                colorKey = colorKey,
+            )
+            result.onSuccess { folder ->
+                _messages.tryEmit("Folder \"${folder.name}\" ready")
+            }.onFailure { e ->
+                _messages.tryEmit(e.localizedMessage ?: "Could not create folder.")
+            }
+        }
+    }
+
     fun toggleVisibility(doc: StudyDocument) {
         val newVisibility = if (doc.visibility == AppConfig.VISIBILITY_PUBLISHED) {
             AppConfig.VISIBILITY_DRAFT
@@ -263,6 +378,8 @@ class CatalogViewModel(
                 description = doc.description,
                 subjectId = doc.subjectId,
                 subjectName = doc.subjectName,
+                folderId = doc.folderId,
+                folderName = doc.folderName,
                 visibility = newVisibility,
             )
             result.onSuccess {

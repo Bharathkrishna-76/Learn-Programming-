@@ -31,8 +31,10 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Tune
@@ -62,18 +64,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.ApkDownloadState
 import com.example.data.PortalConfig
 import com.example.data.UpdateCheckState
 import com.example.data.UserProfile
+import com.example.ui.components.ApkDownloadProgressIndicator
 import com.example.ui.components.RoleBadge
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltPrimary
 import com.example.ui.theme.CoralContainer
 import com.example.ui.theme.CoralSecondary
+import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.OnCobaltContainer
 import com.example.ui.theme.OnCoralContainer
 import com.example.ui.theme.SuccessContainer
 import com.example.ui.theme.SuccessMint
+import java.io.File
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -98,6 +105,11 @@ fun ProfileScreen(
     onEditStudentDetails: () -> Unit = {},
     onOpenTerms: () -> Unit = {},
     onOpenAdminCustomize: () -> Unit = {},
+    apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
+    onInstallDownloadedApk: (File) -> Unit = {},
+    onOpenFeedback: () -> Unit = {},
+    openFeedbackCount: Int = 0,
+    onOpenFeedbackInbox: () -> Unit = {},
 ) {
     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "S"
 
@@ -320,13 +332,18 @@ fun ProfileScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Portal Greeting & Terms",
+                                    text = "Portal Greeting, Terms & Maintenance",
                                     style = MaterialTheme.typography.titleMedium,
                                 )
+                                val maintLabel = if (portalConfig.maintenanceMode) " · Maintenance ON" else ""
                                 Text(
-                                    text = "Greeting: \"${portalConfig.greetingTitle}\" · Terms v${portalConfig.termsVersion}",
+                                    text = "Greeting: \"${portalConfig.greetingTitle}\" · Terms v${portalConfig.termsVersion}$maintLabel",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (portalConfig.maintenanceMode) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -343,9 +360,70 @@ fun ProfileScreen(
                                 .testTag("admin_customize_portal_button"),
                         ) {
                             Text(
-                                text = "Customize Greeting & Terms",
+                                text = "Portal Settings & Maintenance",
                                 style = MaterialTheme.typography.labelLarge,
                             )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (openFeedbackCount > 0) AmberContainer else CobaltContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = null,
+                                    tint = if (openFeedbackCount > 0) OnAmberContainer else CobaltPrimary,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Student Messages & Bugs",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = if (openFeedbackCount > 0) {
+                                        "$openFeedbackCount open bug / feature request(s)"
+                                    } else {
+                                        "Read student bug reports, update notes & requests"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onOpenFeedbackInbox,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("admin_feedback_inbox_button"),
+                        ) {
+                            Text("Open Student Inbox")
                         }
                     }
                 }
@@ -424,6 +502,70 @@ fun ProfileScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text("Edit Student Details")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(CoralContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Forum,
+                                    contentDescription = null,
+                                    tint = CoralSecondary,
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Contact Admin & Feedback",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                Text(
+                                    text = "Report bugs, ask for updates, or request new features.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = onOpenFeedback,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CoralSecondary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("student_feedback_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Report Bug / Request Feature")
                         }
                     }
                 }
@@ -567,31 +709,81 @@ fun ProfileScreen(
                         }
                     }
 
-                    if (updateState is UpdateCheckState.UpdateAvailable) {
-                        Button(
-                            onClick = { onDownloadUpdate(updateState.release.apkDownloadUrl) },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = CoralSecondary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("profile_download_update_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                    when (apkDownloadState) {
+                        is ApkDownloadState.Downloading -> {
+                            ApkDownloadProgressIndicator(
+                                tagName = apkDownloadState.tagName,
+                                progressFraction = apkDownloadState.progressFraction,
+                                downloadedBytes = apkDownloadState.downloadedBytes,
+                                totalBytes = apkDownloadState.totalBytes,
                             )
-                            Spacer(Modifier.width(8.dp))
+                        }
+                        is ApkDownloadState.ReadyToInstall -> {
+                            Button(
+                                onClick = { onInstallDownloadedApk(apkDownloadState.apkFile) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessMint),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_install_apk_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.InstallMobile,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Install Update (${apkDownloadState.tagName})",
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        is ApkDownloadState.Error -> {
                             Text(
-                                text = "Update (${updateState.release.tagName})",
-                                maxLines = 2,
-                                textAlign = TextAlign.Center,
-                                overflow = TextOverflow.Ellipsis,
+                                text = apkDownloadState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
                             )
+                        }
+                        ApkDownloadState.Idle -> Unit
+                    }
+
+                    if (updateState is UpdateCheckState.UpdateAvailable) {
+                        if (apkDownloadState !is ApkDownloadState.Downloading) {
+                            Button(
+                                onClick = { onDownloadUpdate(updateState.release.apkDownloadUrl) },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = CoralSecondary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_download_update_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (apkDownloadState is ApkDownloadState.ReadyToInstall) {
+                                        "Re-download (${updateState.release.tagName})"
+                                    } else {
+                                        "Download & Install (${updateState.release.tagName})"
+                                    },
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                         OutlinedButton(
                             onClick = onCheckForUpdates,
+                            enabled = apkDownloadState !is ApkDownloadState.Downloading,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -607,7 +799,8 @@ fun ProfileScreen(
                     } else if (configuredGithubRepo.isNotBlank()) {
                         Button(
                             onClick = onCheckForUpdates,
-                            enabled = updateState !is UpdateCheckState.Checking,
+                            enabled = updateState !is UpdateCheckState.Checking &&
+                                apkDownloadState !is ApkDownloadState.Downloading,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

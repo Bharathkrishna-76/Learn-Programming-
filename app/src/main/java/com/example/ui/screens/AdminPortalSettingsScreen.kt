@@ -65,6 +65,8 @@ fun AdminPortalSettingsScreen(
         termsTitle: String,
         termsContent: String,
         requireReacceptance: Boolean,
+        maintenanceMode: Boolean,
+        maintenanceMessage: String,
     ) -> Result<Unit>,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -78,6 +80,8 @@ fun AdminPortalSettingsScreen(
     var termsTitle by remember(currentConfig) { mutableStateOf(currentConfig.termsTitle) }
     var termsContent by remember(currentConfig) { mutableStateOf(currentConfig.termsContent) }
     var requireReacceptance by remember { mutableStateOf(false) }
+    var maintenanceMode by remember(currentConfig) { mutableStateOf(currentConfig.maintenanceMode) }
+    var maintenanceMessage by remember(currentConfig) { mutableStateOf(currentConfig.maintenanceMessage) }
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -276,6 +280,80 @@ fun AdminPortalSettingsScreen(
                     }
                 }
 
+                Spacer(Modifier.height(4.dp))
+
+                Text(
+                    text = "App Maintenance & Terminate (All Versions)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (maintenanceMode) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Terminate / Maintenance Mode",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (maintenanceMode) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                            Text(
+                                text = "Immediately blocks all student app versions with an animated maintenance screen.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (maintenanceMode) {
+                                    MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        Switch(
+                            checked = maintenanceMode,
+                            onCheckedChange = { maintenanceMode = it },
+                            enabled = !isSaving,
+                            modifier = Modifier.testTag("admin_maintenance_switch"),
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = maintenanceMessage,
+                    onValueChange = { maintenanceMessage = it.take(500); errorMessage = null },
+                    label = { Text("Maintenance message for students") },
+                    placeholder = { Text(PortalConfig.DEFAULT_MAINTENANCE_MESSAGE) },
+                    enabled = !isSaving,
+                    minLines = 3,
+                    maxLines = 5,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_maintenance_message_input"),
+                )
+
                 if (errorMessage != null) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -309,6 +387,8 @@ fun AdminPortalSettingsScreen(
                                 termsTitle,
                                 termsContent,
                                 requireReacceptance,
+                                maintenanceMode,
+                                maintenanceMessage.ifBlank { PortalConfig.DEFAULT_MAINTENANCE_MESSAGE },
                             )
                             isSaving = false
                             result.onSuccess { onBack() }

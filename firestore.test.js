@@ -52,6 +52,21 @@ function validSubjectPayload(overrides = {}) {
   };
 }
 
+function validFolderPayload(overrides = {}) {
+  const now = new Date(Date.now() - 2000);
+  return {
+    subjectId: "python",
+    name: "OOP & Classes",
+    slug: "oop-classes",
+    colorKey: "teal",
+    visibility: "published",
+    sortOrder: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
 function validDocPayload(overrides = {}) {
   const now = new Date(Date.now() - 2000);
   return {
@@ -293,4 +308,122 @@ test("Future timestamps and oversized fields are rejected", async () => {
   const future = new Date(Date.now() + 60000);
   await assertFails(db.collection("documents").doc("doc_future").set(validDocPayload({ createdAt: future, updatedAt: future })));
   await assertFails(db.collection("documents").doc("doc_big").set(validDocPayload({ title: "x".repeat(200) })));
+});
+
+test("Admin can manage nested folder cards inside subjects and assign docs to folders while students can only read published folders", async () => {
+  const admDb = adminContext().firestore();
+  const stuDb = studentContext().firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 4000);
+
+  await assertFails(unauthDb.collection("folders").where("visibility", "==", "published").get());
+  await assertFails(stuDb.collection("folders").doc("python__oop-classes").set(validFolderPayload()));
+
+  await assertSucceeds(admDb.collection("folders").doc("python__oop-classes").set(validFolderPayload({ createdAt: now, updatedAt: now })));
+  await assertSucceeds(admDb.collection("folders").doc("python__drafts").set(validFolderPayload({ name: "Drafts", slug: "drafts", visibility: "draft", createdAt: now, updatedAt: now })));
+
+  // Attach folder to document on create and clear it on update
+  await assertSucceeds(
+    admDb.collection("documents").doc("doc_in_folder").set(
+      validDocPayload({ folderId: "python__oop-classes", folderName: "OOP & Classes", createdAt: now, updatedAt: now })
+    )
+  );
+  await assertSucceeds(
+    admDb.collection("documents").doc("doc_in_folder").update({
+      folderId: "",
+      folderName: "",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Student reads published folders, denied draft and unfiltered lists
+  await assertSucceeds(stuDb.collection("folders").where("visibility", "==", "published").get());
+  await assertSucceeds(stuDb.collection("folders").doc("python__oop-classes").get());
+  await assertFails(stuDb.collection("folders").doc("python__drafts").get());
+  await assertFails(stuDb.collection("folders").get());
+  await assertFails(stuDb.collection("folders").doc("python__oop-classes").delete());
+
+  await assertSucceeds(admDb.collection("folders").doc("python__drafts").delete());
+});
+
+test("Admin can toggle global maintenanceMode with custom message and students can send feedback messages", async () => {
+  const admDb = adminContext().firestore();
+  const aliceDb = studentContext(STUDENT_UID).firestore();
+  const bobDb = studentContext(OTHER_STUDENT_UID).firestore();
+  const now = new Date(Date.now() - 4000);
+
+  // Admin enables maintenance mode with custom message
+  await assertSucceeds(
+    admDb.collection("portal_config").doc("default").set({
+      greetingTitle: "Welcome",
+      greetingMessage: "Notes ready",
+      showGreetingPopup: true,
+      termsTitle: "Terms",
+      termsContent: "Academic study only.",
+      termsVersion: 1,
+      maintenanceMode: true,
+      maintenanceMessage: "Server upgrade in progress until 6 PM.",
+      updatedByUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("portal_config").doc("default").update({
+      maintenanceMode: false,
+      updatedByUid: STUDENT_UID,
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Student submits a bug/feature feedback message (no E2EE)
+  await assertSucceeds(
+    aliceDb.collection("feedback_messages").doc("msg_1").set({
+      userId: STUDENT_UID,
+      senderName: "Alice",
+      senderEmail: "alice@campus.edu",
+      branch: "CSE",
+      category: "bug",
+      message: "PDF page 4 scrolls slowly.",
+      appVersion: "1.0.5",
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Student cannot forge another UID or bypass 'open' status on create
+  await assertFails(
+    aliceDb.collection("feedback_messages").doc("msg_forged").set({
+      userId: OTHER_STUDENT_UID,
+      senderName: "Alice",
+      category: "feature",
+      message: "Spoof",
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("feedback_messages").doc("msg_closed").set({
+      userId: STUDENT_UID,
+      senderName: "Alice",
+      category: "feature",
+      message: "Pre-closed",
+      status: "reviewed",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Cross-student read denied; Alice can query her own; Admin can list all and mark reviewed
+  await assertFails(bobDb.collection("feedback_messages").doc("msg_1").get());
+  await assertSucceeds(aliceDb.collection("feedback_messages").where("userId", "==", STUDENT_UID).get());
+  await assertSucceeds(admDb.collection("feedback_messages").get());
+  await assertSucceeds(
+    admDb.collection("feedback_messages").doc("msg_1").update({
+      status: "reviewed",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });
