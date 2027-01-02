@@ -820,7 +820,7 @@ fun ProfileScreen(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     when (updateState) {
-                                        is UpdateCheckState.UpdateAvailable -> CoralContainer
+                                        is UpdateCheckState.UpdateAvailable -> if (updateState.release.isDemo) AmberContainer else CoralContainer
                                         is UpdateCheckState.UpToDate -> SuccessContainer
                                         else -> CobaltContainer
                                     }
@@ -834,7 +834,7 @@ fun ProfileScreen(
                                 },
                                 contentDescription = null,
                                 tint = when (updateState) {
-                                    is UpdateCheckState.UpdateAvailable -> CoralSecondary
+                                    is UpdateCheckState.UpdateAvailable -> if (updateState.release.isDemo) OnAmberContainer else CoralSecondary
                                     is UpdateCheckState.UpToDate -> SuccessMint
                                     else -> CobaltPrimary
                                 },
@@ -849,10 +849,16 @@ fun ProfileScreen(
                                 text = when (updateState) {
                                     is UpdateCheckState.Checking -> "Checking for new release…"
                                     is UpdateCheckState.UpToDate -> "Version $currentVersion · Up to date"
-                                    is UpdateCheckState.UpdateAvailable -> "New release ${updateState.release.tagName} available"
+                                    is UpdateCheckState.UpdateAvailable -> if (updateState.release.isDemo) {
+                                        "Demo preview ${updateState.release.tagName} available (admin only)"
+                                    } else {
+                                        "New release ${updateState.release.tagName} available"
+                                    }
                                     is UpdateCheckState.Error -> updateState.message
                                     UpdateCheckState.Idle -> if (configuredGithubRepo.isBlank()) {
                                         "Version $currentVersion · Auto-updates activate in GitHub APK builds"
+                                    } else if (isAdmin) {
+                                        "Version $currentVersion · Auto-checks demo & production"
                                     } else {
                                         "Version $currentVersion · Auto-checks on launch"
                                     }
@@ -957,7 +963,11 @@ fun ProfileScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Download Update (${updateState.release.tagName})",
+                                    text = if (updateState.release.isDemo) {
+                                        "Download Demo (${updateState.release.tagName})"
+                                    } else {
+                                        "Download Update (${updateState.release.tagName})"
+                                    },
                                     maxLines = 2,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,

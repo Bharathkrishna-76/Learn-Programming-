@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +31,7 @@ data class AppReleaseInfo(
     val apkDownloadUrl: String,
     val htmlUrl: String,
     val isNewerThanInstalled: Boolean,
+    val isDemo: Boolean = false,
 )
 
 sealed interface UpdateCheckState {
@@ -104,89 +106,116 @@ class UpdateRepository(private val context: Context) {
         latestRelease = latestRelease,
     )
 
-    suspend fun checkLatestRelease(repoSlug: String = getConfiguredRepo()): Result<AppReleaseInfo> =
+    @Volatile
+    var latestProductionRelease: AppReleaseInfo? = null
+        private set
+
+    suspend fun checkLatestRelease(
+        repoSlug: String = getConfiguredRepo(),
+        includeDemo: Boolean = false,
+    ): Result<AppReleaseInfo> =
         withContext(Dispatchers.IO) {
             try {
                 val normalized = normalizeRepoSlug(repoSlug)
-                if (!Regex("^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$").matches(normalized)) {
+                if (!isValidRepoSlug(normalized)) {
                     return@withContext Result.failure(
                         IllegalArgumentException("Auto-updates activate automatically in APKs built by GitHub Actions.")
                     )
                 }
 
-                val request = Request.Builder()
-                    .url("https://api.github.com/repos/$normalized/releases/latest")
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "CampusVault-Android/${BuildConfig.VERSION_NAME}")
-                    .get()
-                    .build()
+                if (includeDemo) {
+                    val request = Request.Builder()
+                        .url("https://api.github.com/repos/$normalized/releases?per_page=20")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "CampusVault-Android/${BuildConfig.VERSION_NAME}")
+                        .get()
+                        .build()
 
-                client.newCall(request).execute().use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        val msg = when (response.code) {
-                            404 -> "No published GitHub release found for $normalized yet."
-                            403 -> "GitHub API rate limit reached. Please try again later."
-                            else -> "Could not check updates (HTTP ${response.code})."
+                    client.newCall(request).execute().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val msg = when (response.code) {
+                                404 -> "No published GitHub release found for $normalized yet."
+                                403 -> "GitHub API rate limit reached. Please try again later."
+                                else -> "Could not check updates (HTTP ${response.code})."
+                            }
+                            return@withContext Result.failure(IOException(msg))
                         }
-                        return@withContext Result.failure(IOException(msg))
-                    }
 
-                    val json = JSONObject(body)
-                    val isDraft = json.optBoolean("draft", false)
-                    val isPrerelease = json.optBoolean("prerelease", false)
-                    val tag = json.optString("tag_name").trim()
-                    if (tag.isBlank()) {
-                        return@withContext Result.failure(IOException("Latest release has no version tag."))
-                    }
-                    val lowerTag = tag.lowercase()
-                    val isNonProductionTag = lowerTag.contains("-demo") ||
-                        lowerTag.contains("-alpha") ||
-                        lowerTag.contains("-beta") ||
-                        lowerTag.contains("-rc")
-                    if (isDraft || isPrerelease || isNonProductionTag) {
-                        return@withContext Result.success(
-                            AppReleaseInfo(
-                                tagName = tag,
-                                title = json.optString("name").trim().ifBlank { "CampusVault $tag" },
-                                releaseNotes = "",
-                                apkDownloadUrl = "",
-                                htmlUrl = "",
-                                isNewerThanInstalled = false,
-                            )
-                        )
-                    }
-                    val title = json.optString("name").trim().ifBlank { "CampusVault $tag" }
-                    val notes = json.optString("body").trim()
-                    val htmlUrl = json.optString("html_url").trim()
-                        .ifBlank { "https://github.com/$normalized/releases/latest" }
+                        val array = JSONArray(body)
+                        var bestProd: AppReleaseInfo? = null
+                        var bestAny: AppReleaseInfo? = null
 
-                    // Prefer a direct .apk release asset download URL (never redirect to Chrome HTML page)
-                    var apkUrl = ""
-                    val assets = json.optJSONArray("assets")
-                    if (assets != null) {
-                        for (i in 0 until assets.length()) {
-                            val asset = assets.optJSONObject(i) ?: continue
-                            val assetName = asset.optString("name").lowercase()
-                            val downloadUrl = asset.optString("browser_download_url")
-                            if (assetName.endsWith(".apk") && downloadUrl.isNotBlank()) {
-                                apkUrl = downloadUrl
-                                break
+                        for (i in 0 until array.length()) {
+                            val json = array.optJSONObject(i) ?: continue
+                            val parsed = parseReleaseJson(json, normalized) ?: continue
+                            if (!parsed.isDemo) {
+                                val currentProd = bestProd
+                                if (currentProd == null || compareReleases(parsed, currentProd) > 0) {
+                                    bestProd = parsed
+                                }
+                            }
+                            val currentBest = bestAny
+                            if (currentBest == null || compareReleases(parsed, currentBest) > 0) {
+                                bestAny = parsed
                             }
                         }
-                    }
 
-                    val newer = isVersionNewer(tag, BuildConfig.VERSION_NAME)
-                    Result.success(
-                        AppReleaseInfo(
-                            tagName = tag,
-                            title = title,
-                            releaseNotes = notes,
-                            apkDownloadUrl = apkUrl,
-                            htmlUrl = htmlUrl,
-                            isNewerThanInstalled = newer,
-                        )
-                    )
+                        if (bestProd != null) {
+                            latestProductionRelease = bestProd
+                        }
+
+                        val chosen = bestAny
+                            ?: return@withContext Result.failure(
+                                IOException("No published GitHub release with an APK found for $normalized yet.")
+                            )
+                        Result.success(chosen)
+                    }
+                } else {
+                    val request = Request.Builder()
+                        .url("https://api.github.com/repos/$normalized/releases/latest")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "CampusVault-Android/${BuildConfig.VERSION_NAME}")
+                        .get()
+                        .build()
+
+                    client.newCall(request).execute().use { response ->
+                        val body = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val msg = when (response.code) {
+                                404 -> "No published GitHub release found for $normalized yet."
+                                403 -> "GitHub API rate limit reached. Please try again later."
+                                else -> "Could not check updates (HTTP ${response.code})."
+                            }
+                            return@withContext Result.failure(IOException(msg))
+                        }
+
+                        val json = JSONObject(body)
+                        val tag = json.optString("tag_name").trim()
+                        if (tag.isBlank()) {
+                            return@withContext Result.failure(IOException("Latest release has no version tag."))
+                        }
+                        if (json.optBoolean("draft", false) ||
+                            json.optBoolean("prerelease", false) ||
+                            isNonProductionTag(tag)
+                        ) {
+                            return@withContext Result.success(
+                                AppReleaseInfo(
+                                    tagName = tag,
+                                    title = json.optString("name").trim().ifBlank { "CampusVault $tag" },
+                                    releaseNotes = "",
+                                    apkDownloadUrl = "",
+                                    htmlUrl = "",
+                                    isNewerThanInstalled = false,
+                                    isDemo = true,
+                                )
+                            )
+                        }
+                        val parsed = parseReleaseJson(json, normalized)
+                            ?: return@withContext Result.failure(IOException("Latest release has no valid tag."))
+                        latestProductionRelease = parsed
+                        Result.success(parsed)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -196,7 +225,55 @@ class UpdateRepository(private val context: Context) {
             }
         }
 
-    fun getReadyToInstallUpdate(): ApkDownloadState.ReadyToInstall? {
+    private fun parseReleaseJson(json: JSONObject, normalizedRepo: String): AppReleaseInfo? {
+        if (json.optBoolean("draft", false)) return null
+        val tag = json.optString("tag_name").trim()
+        if (tag.isBlank()) return null
+        val isDemo = json.optBoolean("prerelease", false) || isNonProductionTag(tag)
+        val title = json.optString("name").trim().ifBlank { "CampusVault $tag" }
+        val notes = json.optString("body").trim()
+        val htmlUrl = json.optString("html_url").trim()
+            .ifBlank { "https://github.com/$normalizedRepo/releases/latest" }
+
+        // Prefer a direct .apk release asset download URL (never redirect to Chrome HTML page)
+        var apkUrl = ""
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetName = asset.optString("name").lowercase()
+                val downloadUrl = asset.optString("browser_download_url")
+                if (assetName.endsWith(".apk") && downloadUrl.isNotBlank()) {
+                    apkUrl = downloadUrl
+                    break
+                }
+            }
+        }
+
+        val newer = isReleaseNewerThanInstalled(tag, isDemo, BuildConfig.VERSION_NAME)
+        return AppReleaseInfo(
+            tagName = tag,
+            title = title,
+            releaseNotes = notes,
+            apkDownloadUrl = apkUrl,
+            htmlUrl = htmlUrl,
+            isNewerThanInstalled = newer,
+            isDemo = isDemo,
+        )
+    }
+
+    private fun compareReleases(a: AppReleaseInfo, b: AppReleaseInfo): Int {
+        val partCmp = compareVersionParts(a.tagName, b.tagName)
+        if (partCmp != 0) return partCmp
+        // Prefer production over demo when numeric versions match
+        return when {
+            !a.isDemo && b.isDemo -> 1
+            a.isDemo && !b.isDemo -> -1
+            else -> 0
+        }
+    }
+
+    fun getReadyToInstallUpdate(includeDemo: Boolean = false): ApkDownloadState.ReadyToInstall? {
         val savedPath = prefs.getString(KEY_DOWNLOADED_APK_PATH, "").orEmpty()
         val savedTag = prefs.getString(KEY_DOWNLOADED_APK_TAG, "").orEmpty()
         if (savedPath.isBlank() || savedTag.isBlank()) return null
@@ -205,7 +282,11 @@ class UpdateRepository(private val context: Context) {
             clearDownloadedApkRecord()
             return null
         }
-        if (!isVersionNewer(savedTag, BuildConfig.VERSION_NAME)) {
+        val savedIsDemo = isNonProductionTag(savedTag)
+        if (savedIsDemo && !includeDemo) {
+            return null
+        }
+        if (!isReleaseNewerThanInstalled(savedTag, savedIsDemo, BuildConfig.VERSION_NAME)) {
             file.delete()
             clearDownloadedApkRecord()
             return null
@@ -434,17 +515,42 @@ class UpdateRepository(private val context: Context) {
             }
         }
 
-        fun isVersionNewer(remoteTag: String, localVersion: String): Boolean {
+        fun isNonProductionTag(tag: String): Boolean {
+            val lower = tag.lowercase()
+            return lower.contains("-demo") ||
+                lower.contains("-alpha") ||
+                lower.contains("-beta") ||
+                lower.contains("-rc")
+        }
+
+        fun compareVersionParts(remoteTag: String, localVersion: String): Int {
             val remoteParts = parseVersionParts(remoteTag)
             val localParts = parseVersionParts(localVersion)
             val maxLen = maxOf(remoteParts.size, localParts.size)
             for (i in 0 until maxLen) {
                 val r = remoteParts.getOrElse(i) { 0 }
                 val l = localParts.getOrElse(i) { 0 }
-                if (r > l) return true
-                if (r < l) return false
+                if (r > l) return 1
+                if (r < l) return -1
             }
-            return false
+            return 0
+        }
+
+        fun isVersionNewer(remoteTag: String, localVersion: String): Boolean {
+            return compareVersionParts(remoteTag, localVersion) > 0
+        }
+
+        fun isReleaseNewerThanInstalled(
+            remoteTag: String,
+            remoteIsDemo: Boolean,
+            localVersion: String,
+        ): Boolean {
+            val cmp = compareVersionParts(remoteTag, localVersion)
+            if (cmp > 0) return true
+            if (cmp < 0) return false
+            // Same numeric version: offer production upgrade when currently on a demo build
+            val localIsDemo = isNonProductionTag(localVersion)
+            return !remoteIsDemo && localIsDemo
         }
 
         private fun parseVersionParts(version: String): List<Int> {

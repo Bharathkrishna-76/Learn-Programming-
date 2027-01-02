@@ -189,7 +189,8 @@ jobs:
           {
             if [ "$CHANNEL" = "demo" ]; then
               echo "### 🧪 Demo Build ($RELEASE_TAG)"
-              echo "Users will **NOT** receive an in-app update notification for this build."
+              echo "**Admin apps** will automatically receive this Demo update in-app."
+              echo "Students and GitHub Pages will **NOT** receive this build."
               echo ""
               echo "After testing the demo APK with no issues, promote to **Production**:"
               echo "1. Go to **Actions → Build & Release Android APK → Run workflow**"
@@ -415,9 +416,10 @@ jobs:
           tag_name: ${{ steps.version.outputs.release_tag }}
           name: ${{ steps.version.outputs.release_name }}
           body: |
-            🧪 **Demo / Pre-release build for testing only.**
-            Installed apps will **not** show an update prompt for this release, and GitHub Pages will **not** be updated.
-            Once verified with no issues, run the workflow manually with `release_channel: production` to roll out the update to users and refresh GitHub Pages.
+            🧪 **Demo / Pre-release build for Admin testing.**
+            - **Admins** automatically receive this update inside CampusVault.
+            - **Students** and **GitHub Pages** stay on the latest Production release.
+            Once verified with no issues, run the workflow manually with `release_channel: production` to roll out to everyone and refresh GitHub Pages.
           prerelease: true
           make_latest: "false"
           generate_release_notes: true

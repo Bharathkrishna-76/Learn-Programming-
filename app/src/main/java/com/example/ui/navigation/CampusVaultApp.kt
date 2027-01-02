@@ -116,8 +116,10 @@ import com.example.ui.screens.SubjectsHomeScreen
 import com.example.ui.screens.TermsConditionsScreen
 import com.example.ui.screens.UploadScreen
 import com.example.ui.screens.ViewerScreen
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CobaltContainer
 import com.example.ui.theme.CobaltPrimary
+import com.example.ui.theme.OnAmberContainer
 import com.example.ui.theme.SuccessContainer
 import com.example.ui.theme.SuccessMint
 import com.example.viewmodel.CatalogViewModel
@@ -200,21 +202,33 @@ fun CampusVaultApp() {
         }
     }
 
-    fun triggerUpdateCheck(silentIfUpToDate: Boolean) {
+    fun triggerUpdateCheck(
+        silentIfUpToDate: Boolean,
+        includeDemo: Boolean = isVerifiedAdmin,
+        force: Boolean = false,
+    ) {
         if (configuredRepo.isBlank()) {
             if (!silentIfUpToDate) {
                 updateState = UpdateCheckState.Error("Auto-updates activate automatically in GitHub Actions APK builds.")
             }
             return
         }
-        if (updateState is UpdateCheckState.Checking) return
+        if (!force && updateState is UpdateCheckState.Checking) return
         lastCheckMs = System.currentTimeMillis()
         scope.launch {
             updateState = UpdateCheckState.Checking
-            val result = updateRepository.checkLatestRelease(configuredRepo)
+            val result = updateRepository.checkLatestRelease(
+                repoSlug = configuredRepo,
+                includeDemo = includeDemo,
+            )
             result.onSuccess { info ->
-                if (info.apkDownloadUrl.isNotBlank() || info.htmlUrl.isNotBlank()) {
-                    latestKnownRelease = info
+                val prodInfo = if (!info.isDemo && (info.apkDownloadUrl.isNotBlank() || info.htmlUrl.isNotBlank())) {
+                    info
+                } else {
+                    updateRepository.latestProductionRelease
+                }
+                if (prodInfo != null) {
+                    latestKnownRelease = prodInfo
                 }
                 updateState = if (info.isNewerThanInstalled) {
                     UpdateCheckState.UpdateAvailable(info)
@@ -228,6 +242,16 @@ fun CampusVaultApp() {
                     UpdateCheckState.Error(e.localizedMessage ?: "Failed to check updates.")
                 }
             }
+        }
+    }
+
+    LaunchedEffect(currentUser?.uid, isVerifiedAdmin, configuredRepo) {
+        if (downloadJob?.isActive != true) {
+            apkDownloadState = updateRepository.getReadyToInstallUpdate(includeDemo = isVerifiedAdmin)
+                ?: ApkDownloadState.Idle
+        }
+        if (currentUser != null && configuredRepo.isNotBlank() && isVerifiedAdmin) {
+            triggerUpdateCheck(silentIfUpToDate = true, includeDemo = true, force = true)
         }
     }
 
@@ -251,12 +275,12 @@ fun CampusVaultApp() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
-    DisposableEffect(lifecycleOwner, configuredRepo) {
+    DisposableEffect(lifecycleOwner, configuredRepo, isVerifiedAdmin) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME && configuredRepo.isNotBlank()) {
                 val now = System.currentTimeMillis()
                 if (now - lastCheckMs > 60_000L) {
-                    triggerUpdateCheck(silentIfUpToDate = true)
+                    triggerUpdateCheck(silentIfUpToDate = true, includeDemo = isVerifiedAdmin)
                 }
             }
         }
@@ -340,12 +364,35 @@ fun CampusVaultApp() {
                     tint = CobaltPrimary,
                 )
             },
-            title = { Text("Update available (${availableUpdate.tagName})") },
+            title = {
+                Text(
+                    if (availableUpdate.isDemo) {
+                        "Demo update ready (${availableUpdate.tagName})"
+                    } else {
+                        "Update available (${availableUpdate.tagName})"
+                    }
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    if (availableUpdate.isDemo) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = AmberContainer,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "ADMIN DEMO PREVIEW · Students will not see this update until you promote it to Production.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OnAmberContainer,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(10.dp),
+                            )
+                        }
+                    }
                     Text(
                         text = "A new version of CampusVault is ready (installed: v${updateRepository.currentVersionName()}).",
                         style = MaterialTheme.typography.bodyMedium,

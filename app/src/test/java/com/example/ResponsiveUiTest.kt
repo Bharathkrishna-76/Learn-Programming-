@@ -1429,6 +1429,63 @@ class ResponsiveUiTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun demoRelease_versionComparisonAndAdminLabel_worksCorrectly() {
+        val repo = com.example.data.UpdateRepository
+        // Newer demo > older demo
+        assertTrue(repo.isReleaseNewerThanInstalled("v1.0.6-demo", remoteIsDemo = true, localVersion = "1.0.5-demo"))
+        // Newer demo > older production
+        assertTrue(repo.isReleaseNewerThanInstalled("v1.0.6-demo", remoteIsDemo = true, localVersion = "1.0.5"))
+        // Same base version production > demo (lets admin promote cleanly)
+        assertTrue(repo.isReleaseNewerThanInstalled("v1.0.5", remoteIsDemo = false, localVersion = "1.0.5-demo"))
+        // Same base version demo NOT > production
+        org.junit.Assert.assertFalse(repo.isReleaseNewerThanInstalled("v1.0.5-demo", remoteIsDemo = true, localVersion = "1.0.5"))
+        // Identical demo tag NOT newer
+        org.junit.Assert.assertFalse(repo.isReleaseNewerThanInstalled("v1.0.5-demo", remoteIsDemo = true, localVersion = "1.0.5-demo"))
+
+        val demoRelease = AppReleaseInfo(
+            tagName = "v1.0.6-demo",
+            title = "CampusVault v1.0.6-demo (Demo)",
+            releaseNotes = "Admin preview build",
+            apkDownloadUrl = "https://github.com/example/repo/releases/download/v1.0.6-demo/app.apk",
+            htmlUrl = "https://github.com/example/repo/releases/tag/v1.0.6-demo",
+            isNewerThanInstalled = true,
+            isDemo = true,
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                ProfileScreen(
+                    displayName = "Admin User",
+                    email = "echo.cloud76@gmail.com",
+                    photoUrl = null,
+                    isAdmin = true,
+                    driveConnected = true,
+                    subjectCount = 6,
+                    documentCount = 12,
+                    currentVersion = "1.0.5",
+                    configuredGithubRepo = "owner/repo",
+                    updateState = UpdateCheckState.UpdateAvailable(demoRelease),
+                    onCheckForUpdates = {},
+                    onDownloadUpdate = {},
+                    onConnectDrive = {},
+                    onSignOut = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("profile_download_update_button"),
+            "Download Demo button",
+            lazyScrollTag = "profile_download_update_button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithText("Download Demo (v1.0.6-demo)"),
+            "Download Demo label",
+            lazyScrollTag = "profile_download_update_button",
+        )
+    }
+
+    @Test
     @Config(sdk = [36])
     fun mainActivity_enablesFlagSecureToDisableScreenshots() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
