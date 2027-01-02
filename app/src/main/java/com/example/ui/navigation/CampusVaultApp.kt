@@ -98,6 +98,7 @@ import com.example.ui.screens.AdminFeedbackInboxScreen
 import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.MaintenanceScreen
+import com.example.ui.screens.MoveDocumentDialog
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.StudentFeedbackDialog
@@ -504,6 +505,8 @@ private fun AuthenticatedShell(
     val documentsState by catalogViewModel.documentsState.collectAsStateWithLifecycle()
     val uploadUiState by uploadViewModel.uiState.collectAsStateWithLifecycle()
     val viewerState by viewerViewModel.state.collectAsStateWithLifecycle()
+    val fileClipboard by catalogViewModel.fileClipboard.collectAsStateWithLifecycle()
+    val organizingLabel by catalogViewModel.organizingLabel.collectAsStateWithLifecycle()
 
     LaunchedEffect(isAdmin) {
         onAdminResolved(isAdmin)
@@ -512,6 +515,8 @@ private fun AuthenticatedShell(
     var currentTab by remember { mutableStateOf(MainTab.SUBJECTS) }
     var overlay by remember { mutableStateOf<ActiveOverlay>(ActiveOverlay.None) }
     var docPendingDelete by remember { mutableStateOf<StudyDocument?>(null) }
+    var docPendingGlobalMove by remember { mutableStateOf<StudyDocument?>(null) }
+    var pendingDriveAction by remember { mutableStateOf<((String?) -> Unit)?>(null) }
     var greetingPopupDismissed by remember(uid) { mutableStateOf(false) }
     var showFeedbackDialog by remember(uid) { mutableStateOf(false) }
 
@@ -543,16 +548,45 @@ private fun AuthenticatedShell(
     val driveAuthLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
+        val deferred = pendingDriveAction
+        pendingDriveAction = null
         if (result.resultCode == Activity.RESULT_OK) {
             extractDriveTokenFromIntent(context, result.data)
-                .onSuccess {
+                .onSuccess { token ->
                     catalogViewModel.markDriveConnected(true)
-                    scope.launch { snackbarHostState.showSnackbar("Google Drive connected") }
+                    if (deferred != null) {
+                        deferred(token)
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar("Google Drive connected") }
+                    }
                 }
                 .onFailure { e ->
-                    scope.launch { snackbarHostState.showSnackbar(e.localizedMessage ?: "Drive connection failed") }
+                    if (deferred != null) {
+                        deferred(null)
+                    } else {
+                        scope.launch { snackbarHostState.showSnackbar(e.localizedMessage ?: "Drive connection failed") }
+                    }
                 }
+        } else {
+            deferred?.invoke(null)
         }
+    }
+
+    fun runWithDriveToken(action: (String?) -> Unit) {
+        requestDriveAuthorization(
+            context = context,
+            onTokenReady = { token ->
+                catalogViewModel.markDriveConnected(true)
+                action(token)
+            },
+            onResolutionNeeded = { intentSender ->
+                pendingDriveAction = action
+                driveAuthLauncher.launch(intentSender)
+            },
+            onError = {
+                action(null)
+            },
+        )
     }
 
     LaunchedEffect(catalogViewModel) {
@@ -644,6 +678,23 @@ private fun AuthenticatedShell(
                 onToggleVisibility = catalogViewModel::toggleVisibility,
                 onDeleteDocument = { docPendingDelete = it },
                 onCreateFolder = catalogViewModel::createFolder,
+                clipboardItem = fileClipboard,
+                organizingLabel = organizingLabel,
+                allSubjects = allSubjects,
+                allFolders = allFolders,
+                onCopyDocument = catalogViewModel::copyToClipboard,
+                onCutDocument = catalogViewModel::cutToClipboard,
+                onClearClipboard = catalogViewModel::clearClipboard,
+                onPasteClipboard = { destSubject, destFolder ->
+                    runWithDriveToken { token ->
+                        catalogViewModel.pasteClipboardHere(destSubject, destFolder, token)
+                    }
+                },
+                onMoveDocument = { doc, destSubject, destFolder ->
+                    runWithDriveToken { token ->
+                        catalogViewModel.moveDocument(doc, destSubject, destFolder, token)
+                    }
+                },
             )
         }
         is ActiveOverlay.Viewer -> {
@@ -834,6 +885,9 @@ private fun AuthenticatedShell(
                                     },
                                     onToggleVisibility = catalogViewModel::toggleVisibility,
                                     onDeleteDocument = { docPendingDelete = it },
+                                    onCopyDocument = catalogViewModel::copyToClipboard,
+                                    onCutDocument = catalogViewModel::cutToClipboard,
+                                    onRequestMove = { docPendingGlobalMove = it },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -964,20 +1018,42 @@ private fun AuthenticatedShell(
         )
     }
 
+    val globalMoveDoc = docPendingGlobalMove
+    if (globalMoveDoc != null) {
+        MoveDocumentDialog(
+            document = globalMoveDoc,
+            subjects = allSubjects,
+            folders = allFolders,
+            onDismiss = { docPendingGlobalMove = null },
+            onConfirmMove = { destSubject, destFolder ->
+                docPendingGlobalMove = null
+                runWithDriveToken { token ->
+                    catalogViewModel.moveDocument(globalMoveDoc, destSubject, destFolder, token)
+                }
+            },
+        )
+    }
+
     val pendingDelete = docPendingDelete
     if (pendingDelete != null) {
         AlertDialog(
             onDismissRequest = { docPendingDelete = null },
             title = { Text("Delete material?") },
             text = {
-                Text("Remove \"${pendingDelete.title}\" from CampusVault? Students will no longer see it.")
+                Text("Remove \"${pendingDelete.title}\" from CampusVault? If Google Drive is connected, the Drive file will be moved to trash.")
             },
             confirmButton = {
                 Button(
                     onClick = {
                         val doc = pendingDelete
                         docPendingDelete = null
-                        catalogViewModel.deleteDocument(doc)
+                        if (doc.driveFileId.isNotBlank()) {
+                            runWithDriveToken { token ->
+                                catalogViewModel.deleteDocument(doc, token)
+                            }
+                        } else {
+                            catalogViewModel.deleteDocument(doc, null)
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {

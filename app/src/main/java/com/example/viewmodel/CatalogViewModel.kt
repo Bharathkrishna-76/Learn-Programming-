@@ -7,6 +7,8 @@ import com.example.data.AppConfig
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
 import com.example.data.FeedbackMessage
+import com.example.data.FileClipboardAction
+import com.example.data.FileClipboardItem
 import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
 import com.example.data.StudyDocument
@@ -78,6 +80,12 @@ class CatalogViewModel(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
+
+    private val _fileClipboard = MutableStateFlow<FileClipboardItem?>(null)
+    val fileClipboard: StateFlow<FileClipboardItem?> = _fileClipboard.asStateFlow()
+
+    private val _organizingLabel = MutableStateFlow<String?>(null)
+    val organizingLabel: StateFlow<String?> = _organizingLabel.asStateFlow()
 
     val documentsState: StateFlow<UiState<List<StudyDocument>>> =
         catalogRepository.observeDocuments(includeDrafts = catalogRepository.isVerifiedAdminEmail())
@@ -391,14 +399,249 @@ class CatalogViewModel(
         }
     }
 
+    fun copyToClipboard(doc: StudyDocument) {
+        _fileClipboard.value = FileClipboardItem(doc, FileClipboardAction.COPY)
+        _messages.tryEmit("Copied \"${doc.title}\" — open any folder and tap Paste")
+    }
+
+    fun cutToClipboard(doc: StudyDocument) {
+        _fileClipboard.value = FileClipboardItem(doc, FileClipboardAction.CUT)
+        _messages.tryEmit("Cut \"${doc.title}\" — open destination and tap Paste")
+    }
+
+    fun clearClipboard() {
+        _fileClipboard.value = null
+    }
+
+    fun pasteClipboardHere(
+        targetSubject: StudySubject,
+        targetFolder: StudyFolder?,
+        driveAccessToken: String?,
+    ) {
+        val clip = _fileClipboard.value ?: return
+        when (clip.action) {
+            FileClipboardAction.COPY -> copyDocument(clip.document, targetSubject, targetFolder, driveAccessToken)
+            FileClipboardAction.CUT -> moveDocument(clip.document, targetSubject, targetFolder, driveAccessToken)
+        }
+    }
+
+    fun moveDocument(
+        doc: StudyDocument,
+        targetSubject: StudySubject,
+        targetFolder: StudyFolder?,
+        driveAccessToken: String? = null,
+    ) {
+        val targetFolderId = targetFolder?.id.orEmpty()
+        val targetFolderName = targetFolder?.name.orEmpty()
+        if (doc.subjectId == targetSubject.id && doc.folderId == targetFolderId) {
+            if (_fileClipboard.value?.document?.id == doc.id) {
+                _fileClipboard.value = null
+            }
+            _messages.tryEmit("\"${doc.title}\" is already in this folder")
+            return
+        }
+
+        val destinationLabel = if (targetFolder != null) {
+            "${targetSubject.name} / ${targetFolder.name}"
+        } else {
+            targetSubject.name
+        }
+
+        viewModelScope.launch {
+            _organizingLabel.value = "Moving \"${doc.title}\" to $destinationLabel…"
+            try {
+                val ensuredSubject = catalogRepository.ensureSubjectExists(
+                    name = targetSubject.name,
+                    colorKey = targetSubject.colorKey,
+                    description = targetSubject.description,
+                    sortOrder = targetSubject.sortOrder,
+                ).getOrElse { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Could not prepare target subject.")
+                    return@launch
+                }
+
+                val ensuredFolder = if (targetFolder != null) {
+                    catalogRepository.ensureFolderExists(
+                        subjectId = ensuredSubject.id,
+                        name = targetFolder.name,
+                        colorKey = targetFolder.colorKey,
+                        sortOrder = targetFolder.sortOrder,
+                    ).getOrElse { e ->
+                        _messages.tryEmit(e.localizedMessage ?: "Could not prepare target folder.")
+                        return@launch
+                    }
+                } else {
+                    null
+                }
+
+                var updatedDriveFolderId: String? = null
+                var driveSyncNote = ""
+                if (!driveAccessToken.isNullOrBlank() && doc.driveFileId.isNotBlank()) {
+                    val destFolderRes = driveRepository.resolveDriveDirectory(
+                        accessToken = driveAccessToken,
+                        subjectName = ensuredSubject.name,
+                        folderName = ensuredFolder?.name.orEmpty(),
+                    )
+                    destFolderRes.onSuccess { newDriveFolderId ->
+                        val moveRes = driveRepository.moveFile(
+                            accessToken = driveAccessToken,
+                            fileId = doc.driveFileId,
+                            newParentFolderId = newDriveFolderId,
+                        )
+                        if (moveRes.isSuccess) {
+                            updatedDriveFolderId = newDriveFolderId
+                        } else {
+                            driveSyncNote = " (Drive sync skipped)"
+                        }
+                    }.onFailure {
+                        driveSyncNote = " (Drive sync skipped)"
+                    }
+                } else if (doc.driveFileId.isNotBlank()) {
+                    driveSyncNote = " (Connect Drive to sync folders)"
+                }
+
+                catalogRepository.updateDocumentMetadata(
+                    docId = doc.id,
+                    title = doc.title,
+                    description = doc.description,
+                    subjectId = ensuredSubject.id,
+                    subjectName = ensuredSubject.name,
+                    folderId = ensuredFolder?.id.orEmpty(),
+                    folderName = ensuredFolder?.name.orEmpty(),
+                    visibility = doc.visibility,
+                    driveFolderId = updatedDriveFolderId,
+                ).onSuccess {
+                    if (_fileClipboard.value?.document?.id == doc.id &&
+                        _fileClipboard.value?.action == FileClipboardAction.CUT
+                    ) {
+                        _fileClipboard.value = null
+                    }
+                    _messages.tryEmit("Moved \"${doc.title}\" to $destinationLabel$driveSyncNote")
+                }.onFailure { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Could not move document.")
+                }
+            } finally {
+                _organizingLabel.value = null
+            }
+        }
+    }
+
+    fun copyDocument(
+        doc: StudyDocument,
+        targetSubject: StudySubject,
+        targetFolder: StudyFolder?,
+        driveAccessToken: String?,
+    ) {
+        if (driveAccessToken.isNullOrBlank()) {
+            _messages.tryEmit("Google Drive permission is required to duplicate files.")
+            return
+        }
+        val targetFolderId = targetFolder?.id.orEmpty()
+        val sameLocation = doc.subjectId == targetSubject.id && doc.folderId == targetFolderId
+        val newTitle = if (sameLocation) "Copy of ${doc.title}".take(140) else doc.title
+        val newFileName = if (sameLocation) "Copy of ${doc.fileName}".take(200) else doc.fileName
+        val destinationLabel = if (targetFolder != null) {
+            "${targetSubject.name} / ${targetFolder.name}"
+        } else {
+            targetSubject.name
+        }
+
+        viewModelScope.launch {
+            _organizingLabel.value = "Copying \"${doc.title}\" to $destinationLabel…"
+            try {
+                val ensuredSubject = catalogRepository.ensureSubjectExists(
+                    name = targetSubject.name,
+                    colorKey = targetSubject.colorKey,
+                    description = targetSubject.description,
+                    sortOrder = targetSubject.sortOrder,
+                ).getOrElse { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Could not prepare target subject.")
+                    return@launch
+                }
+
+                val ensuredFolder = if (targetFolder != null) {
+                    catalogRepository.ensureFolderExists(
+                        subjectId = ensuredSubject.id,
+                        name = targetFolder.name,
+                        colorKey = targetFolder.colorKey,
+                        sortOrder = targetFolder.sortOrder,
+                    ).getOrElse { e ->
+                        _messages.tryEmit(e.localizedMessage ?: "Could not prepare target folder.")
+                        return@launch
+                    }
+                } else {
+                    null
+                }
+
+                val destDriveFolderId = driveRepository.resolveDriveDirectory(
+                    accessToken = driveAccessToken,
+                    subjectName = ensuredSubject.name,
+                    folderName = ensuredFolder?.name.orEmpty(),
+                ).getOrElse { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Could not access Drive folder.")
+                    return@launch
+                }
+
+                val copied = driveRepository.copyFile(
+                    accessToken = driveAccessToken,
+                    sourceFileId = doc.driveFileId,
+                    targetParentFolderId = destDriveFolderId,
+                    newName = newFileName,
+                ).getOrElse { e ->
+                    _messages.tryEmit(e.localizedMessage ?: "Could not copy file in Drive.")
+                    return@launch
+                }
+
+                val permRes = driveRepository.setAnyoneReaderPermission(driveAccessToken, copied.fileId)
+                if (permRes.isFailure) {
+                    _messages.tryEmit("Copied in Drive, but failed to enable student access.")
+                    return@launch
+                }
+
+                val newDoc = doc.copy(
+                    id = "",
+                    title = newTitle,
+                    subjectId = ensuredSubject.id,
+                    subjectName = ensuredSubject.name,
+                    folderId = ensuredFolder?.id.orEmpty(),
+                    folderName = ensuredFolder?.name.orEmpty(),
+                    fileName = copied.fileName,
+                    sizeBytes = if (copied.sizeBytes > 0L) copied.sizeBytes else doc.sizeBytes,
+                    driveFileId = copied.fileId,
+                    driveFolderId = copied.folderId,
+                    driveDownloadUrl = copied.downloadUrl,
+                    driveWebViewLink = copied.webViewLink,
+                    createdAt = null,
+                    updatedAt = null,
+                )
+
+                catalogRepository.createDocumentRecord(newDoc)
+                    .onSuccess {
+                        _messages.tryEmit("Copied \"$newTitle\" to $destinationLabel")
+                    }
+                    .onFailure { e ->
+                        _messages.tryEmit(e.localizedMessage ?: "Could not publish copied document.")
+                    }
+            } finally {
+                _organizingLabel.value = null
+            }
+        }
+    }
+
     fun deleteDocument(doc: StudyDocument, driveAccessToken: String? = null) {
         viewModelScope.launch {
             val result = catalogRepository.deleteDocumentRecord(doc.id)
             result.onSuccess {
-                if (!driveAccessToken.isNullOrBlank() && doc.driveFileId.isNotBlank()) {
-                    driveRepository.trashFileBestEffort(driveAccessToken, doc.driveFileId)
+                if (_fileClipboard.value?.document?.id == doc.id) {
+                    _fileClipboard.value = null
                 }
-                _messages.tryEmit("Removed \"${doc.title}\" from portal")
+                val driveNote = if (!driveAccessToken.isNullOrBlank() && doc.driveFileId.isNotBlank()) {
+                    val trashed = driveRepository.trashFileBestEffort(driveAccessToken, doc.driveFileId)
+                    if (trashed.isSuccess) " & Google Drive" else ""
+                } else {
+                    ""
+                }
+                _messages.tryEmit("Removed \"${doc.title}\" from portal$driveNote")
             }.onFailure { e ->
                 _messages.tryEmit(e.localizedMessage ?: "Could not delete document.")
             }

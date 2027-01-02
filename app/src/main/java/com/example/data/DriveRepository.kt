@@ -40,10 +40,17 @@ class DriveRepository {
     suspend fun findOrCreateFolder(
         accessToken: String,
         folderName: String = AppConfig.DRIVE_FOLDER_NAME,
+        parentFolderId: String? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
-            val escapedName = folderName.replace("'", "\\'")
-            val query = "mimeType = 'application/vnd.google-apps.folder' and name = '$escapedName' and trashed = false"
+            val cleanName = folderName.trim().ifBlank { AppConfig.DRIVE_FOLDER_NAME }
+            val escapedName = cleanName.replace("\\", "\\\\").replace("'", "\\'")
+            val parentClause = if (!parentFolderId.isNullOrBlank()) {
+                " and '$parentFolderId' in parents"
+            } else {
+                ""
+            }
+            val query = "mimeType = 'application/vnd.google-apps.folder' and name = '$escapedName' and trashed = false$parentClause"
             val encodedQuery = URLEncoder.encode(query, "UTF-8")
             val searchUrl = "https://www.googleapis.com/drive/v3/files?q=$encodedQuery&fields=files(id,name)&pageSize=5"
 
@@ -67,8 +74,11 @@ class DriveRepository {
 
             // Create new folder if not found
             val metadataJson = JSONObject().apply {
-                put("name", folderName)
+                put("name", cleanName)
                 put("mimeType", "application/vnd.google-apps.folder")
+                if (!parentFolderId.isNullOrBlank()) {
+                    put("parents", JSONArray().put(parentFolderId))
+                }
             }
             val createReq = Request.Builder()
                 .url("https://www.googleapis.com/drive/v3/files?fields=id,name")
@@ -93,6 +103,37 @@ class DriveRepository {
             Log.e("DriveRepository", "Folder lookup/create failed", e)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Ensures CampusVault Materials / <SubjectName> / [FolderName] exists in Google Drive
+     * and returns the target leaf folder ID for automatic sync.
+     */
+    suspend fun resolveDriveDirectory(
+        accessToken: String,
+        subjectName: String,
+        folderName: String = "",
+    ): Result<String> {
+        val rootId = findOrCreateFolder(accessToken, AppConfig.DRIVE_FOLDER_NAME).getOrElse {
+            return Result.failure(it)
+        }
+        val cleanSubject = subjectName.trim()
+        if (cleanSubject.isBlank()) return Result.success(rootId)
+
+        val subjectFolderId = findOrCreateFolder(
+            accessToken = accessToken,
+            folderName = cleanSubject,
+            parentFolderId = rootId,
+        ).getOrElse { return Result.failure(it) }
+
+        val cleanSubFolder = folderName.trim()
+        if (cleanSubFolder.isBlank()) return Result.success(subjectFolderId)
+
+        return findOrCreateFolder(
+            accessToken = accessToken,
+            folderName = cleanSubFolder,
+            parentFolderId = subjectFolderId,
+        )
     }
 
     suspend fun uploadFileMultipart(
@@ -190,6 +231,153 @@ class DriveRepository {
             throw e
         } catch (e: Exception) {
             Log.e("DriveRepository", "Permission update failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun copyFile(
+        accessToken: String,
+        sourceFileId: String,
+        targetParentFolderId: String,
+        newName: String,
+    ): Result<DriveUploadResult> = withContext(Dispatchers.IO) {
+        try {
+            val metadataJson = JSONObject().apply {
+                put("name", newName.trim().ifBlank { "Copy of document" })
+                put("parents", JSONArray().put(targetParentFolderId))
+            }
+            val request = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$sourceFileId/copy?fields=id,name,mimeType,size,webViewLink,webContentLink")
+                .header("Authorization", "Bearer $accessToken")
+                .post(metadataJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(driveApiException("Could not copy file in Drive", response.code, body))
+                }
+                val json = JSONObject(body)
+                val newFileId = json.optString("id")
+                if (newFileId.isBlank()) {
+                    return@withContext Result.failure(IOException("Google Drive did not return a copied file ID."))
+                }
+                val webViewLink = json.optString("webViewLink")
+                    .ifBlank { "https://drive.google.com/file/d/$newFileId/view" }
+                val downloadUrl = "https://drive.google.com/uc?export=download&id=$newFileId"
+                val sizeBytes = json.optString("size").toLongOrNull() ?: 0L
+                Result.success(
+                    DriveUploadResult(
+                        fileId = newFileId,
+                        folderId = targetParentFolderId,
+                        fileName = json.optString("name").ifBlank { newName },
+                        mimeType = json.optString("mimeType").ifBlank { "application/octet-stream" },
+                        sizeBytes = sizeBytes,
+                        webViewLink = webViewLink,
+                        downloadUrl = downloadUrl,
+                    )
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("DriveRepository", "Copy failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun moveFile(
+        accessToken: String,
+        fileId: String,
+        newParentFolderId: String,
+        newName: String? = null,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            // Read current parent folders so the file moves cleanly without duplicates
+            val existingParents = mutableListOf<String>()
+            val getReq = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=parents")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            client.newCall(getReq).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(driveApiException("Could not inspect Drive file location", response.code, body))
+                }
+                val parentsArr = JSONObject(body).optJSONArray("parents")
+                if (parentsArr != null) {
+                    for (i in 0 until parentsArr.length()) {
+                        val p = parentsArr.optString(i)
+                        if (p.isNotBlank() && p != newParentFolderId) {
+                            existingParents.add(p)
+                        }
+                    }
+                }
+            }
+
+            val queryParams = buildString {
+                append("addParents=")
+                append(URLEncoder.encode(newParentFolderId, "UTF-8"))
+                if (existingParents.isNotEmpty()) {
+                    append("&removeParents=")
+                    append(URLEncoder.encode(existingParents.joinToString(","), "UTF-8"))
+                }
+                append("&fields=id,name,parents")
+            }
+            val metadataJson = JSONObject().apply {
+                if (!newName.isNullOrBlank()) {
+                    put("name", newName.trim())
+                }
+            }
+            val patchReq = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$fileId?$queryParams")
+                .header("Authorization", "Bearer $accessToken")
+                .patch(metadataJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(patchReq).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(driveApiException("Could not move file in Drive", response.code, body))
+                }
+                Result.success(Unit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("DriveRepository", "Move failed", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun renameFile(
+        accessToken: String,
+        fileId: String,
+        newName: String,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val clean = newName.trim()
+            if (clean.isBlank()) return@withContext Result.success(Unit)
+            val json = JSONObject().put("name", clean)
+            val request = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files/$fileId?fields=id,name")
+                .header("Authorization", "Bearer $accessToken")
+                .patch(json.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(driveApiException("Could not rename file in Drive", response.code, body))
+                }
+                Result.success(Unit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("DriveRepository", "Rename failed: ${e.message}")
             Result.failure(e)
         }
     }

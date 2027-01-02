@@ -24,8 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoGraph
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DriveFileMove
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Language
@@ -34,11 +39,13 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -303,6 +310,9 @@ fun DocumentListItem(
     showSubjectLabel: Boolean = false,
     onOpen: () -> Unit,
     onEdit: (() -> Unit)? = null,
+    onCopy: (() -> Unit)? = null,
+    onCut: (() -> Unit)? = null,
+    onMoveTo: (() -> Unit)? = null,
     onToggleVisibility: (() -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -411,7 +421,7 @@ fun DocumentListItem(
                 }
             }
 
-            if (isAdmin && (onEdit != null || onToggleVisibility != null || onDelete != null)) {
+            if (isAdmin && (onEdit != null || onCopy != null || onCut != null || onMoveTo != null || onToggleVisibility != null || onDelete != null)) {
                 Box {
                     IconButton(
                         onClick = { menuExpanded = true },
@@ -429,22 +439,88 @@ fun DocumentListItem(
                     ) {
                         onEdit?.let { action ->
                             DropdownMenuItem(
-                                text = { Text("Edit details") },
+                                text = { Text("Edit / Rename") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
                                 onClick = {
                                     menuExpanded = false
                                     action()
                                 },
                             )
                         }
+                        onCopy?.let { action ->
+                            DropdownMenuItem(
+                                text = { Text("Copy") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    action()
+                                },
+                            )
+                        }
+                        onCut?.let { action ->
+                            DropdownMenuItem(
+                                text = { Text("Cut") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCut,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    action()
+                                },
+                            )
+                        }
+                        onMoveTo?.let { action ->
+                            DropdownMenuItem(
+                                text = { Text("Move to…") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DriveFileMove,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    action()
+                                },
+                            )
+                        }
+                        if ((onToggleVisibility != null || onDelete != null) && (onEdit != null || onCopy != null || onCut != null || onMoveTo != null)) {
+                            HorizontalDivider()
+                        }
                         onToggleVisibility?.let { action ->
+                            val isPublished = document.visibility == AppConfig.VISIBILITY_PUBLISHED
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        if (document.visibility == AppConfig.VISIBILITY_PUBLISHED) {
+                                        if (isPublished) {
                                             "Hide (set as draft)"
                                         } else {
                                             "Publish for students"
                                         }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isPublished) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 },
                                 onClick = {
@@ -459,6 +535,14 @@ fun DocumentListItem(
                                     Text(
                                         "Delete",
                                         color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 },
                                 onClick = {

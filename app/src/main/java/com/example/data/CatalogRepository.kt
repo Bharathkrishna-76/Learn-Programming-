@@ -708,6 +708,8 @@ class CatalogRepository(private val db: FirebaseFirestore) {
         folderId: String = "",
         folderName: String = "",
         visibility: String,
+        fileName: String? = null,
+        driveFolderId: String? = null,
     ): Result<Unit> {
         val path = "documents/$docId"
         return try {
@@ -718,7 +720,7 @@ class CatalogRepository(private val db: FirebaseFirestore) {
             val cleanFolderId = folderId.trim().take(128)
             val cleanFolderName = if (cleanFolderId.isNotBlank()) folderName.trim().take(60) else ""
 
-            val updates = mapOf<String, Any>(
+            val updates = mutableMapOf<String, Any>(
                 "title" to title.trim().take(140),
                 "description" to description.trim().take(1000),
                 "subjectId" to subjectId.take(128),
@@ -732,6 +734,12 @@ class CatalogRepository(private val db: FirebaseFirestore) {
                 },
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (!fileName.isNullOrBlank()) {
+                updates["fileName"] = fileName.trim().take(200)
+            }
+            if (!driveFolderId.isNullOrBlank()) {
+                updates["driveFolderId"] = driveFolderId.trim().take(128)
+            }
             db.collection("documents").document(docId).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

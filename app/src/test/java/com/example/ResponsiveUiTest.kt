@@ -32,6 +32,8 @@ import com.example.data.AppReleaseInfo
 import com.example.data.CatalogRepository
 import com.example.data.DriveRepository
 import com.example.data.FeedbackMessage
+import com.example.data.FileClipboardAction
+import com.example.data.FileClipboardItem
 import com.example.data.NetworkQuality
 import com.example.data.PortalConfig
 import com.example.data.StarterSubjects
@@ -47,6 +49,7 @@ import com.example.ui.screens.AdminFeedbackInboxScreen
 import com.example.ui.screens.AdminPortalSettingsScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.MaintenanceScreen
+import com.example.ui.screens.MoveDocumentDialog
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.StudentFeedbackDialog
@@ -57,7 +60,9 @@ import com.example.ui.screens.TermsConditionsScreen
 import com.example.ui.screens.UploadScreen
 import com.example.ui.screens.ViewerScreen
 import com.example.ui.theme.CampusVaultTheme
+import com.example.viewmodel.PendingUploadFile
 import com.example.viewmodel.UploadInputMode
+import com.example.viewmodel.UploadUiState
 import com.example.viewmodel.UploadViewModel
 import com.example.viewmodel.ViewerContentState
 import com.example.viewmodel.ViewerViewModel
@@ -1092,6 +1097,152 @@ class ResponsiveUiTest {
             composeRule.onNodeWithTag("profile_install_later_button"),
             "Install Later button",
             lazyScrollTag = "profile_install_later_button",
+            minTouchTargetDp = 48f,
+        )
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun subjectDocumentsScreen_withClipboardBar_320dp_fitsCleanly() {
+        val docs = sampleDocuments()
+        val subject = sampleSubjects().first()
+        val folders = listOf(
+            StudyFolder(
+                id = "python__60-days-python",
+                subjectId = subject.id,
+                name = "60 Days Python Learning Plan",
+                slug = "60-days-python",
+                colorKey = "teal",
+            )
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                SubjectDocumentsScreen(
+                    subject = subject,
+                    documents = docs,
+                    folders = folders,
+                    isAdmin = true,
+                    clipboardItem = FileClipboardItem(docs.first(), FileClipboardAction.CUT),
+                    allSubjects = sampleSubjects(),
+                    allFolders = folders,
+                    onBack = {},
+                    onOpenDocument = {},
+                    onUploadToSubject = { _, _ -> },
+                    onEditDocument = {},
+                    onToggleVisibility = {},
+                    onDeleteDocument = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("clipboard_bar"),
+            "Clipboard bar",
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("clipboard_paste_button"),
+            "Clipboard paste button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("clipboard_cancel_button"),
+            "Clipboard cancel button",
+            minTouchTargetDp = 48f,
+        )
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun moveDocumentDialog_320dp_rendersAndConfirmAccessible() {
+        val subjects = sampleSubjects()
+        val folders = listOf(
+            StudyFolder(
+                id = "python__60-days",
+                subjectId = "python",
+                name = "60 Days Python Learning Plan",
+                slug = "60-days",
+                colorKey = "teal",
+            )
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                MoveDocumentDialog(
+                    document = sampleDocuments().first(),
+                    subjects = subjects,
+                    folders = folders,
+                    onDismiss = {},
+                    onConfirmMove = { _, _ -> },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("move_subject_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("move_folder_dropdown").assertIsDisplayed()
+        composeRule.onNodeWithTag("confirm_move_document_button").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun uploadScreen_multiFileQueue_defaultAndRename_320dp_fitsCleanly() {
+        val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        val vm = UploadViewModel(CatalogRepository(db), DriveRepository())
+        val queued = listOf(
+            PendingUploadFile(
+                uri = android.net.Uri.parse("content://test/day01.pdf"),
+                originalFileName = "Day01_Introduction_to_Python.pdf",
+                customTitle = "Day01 Introduction to Python",
+                mimeType = "application/pdf",
+                sizeBytes = 105_700L,
+                useDefaultName = true,
+            ),
+            PendingUploadFile(
+                uri = android.net.Uri.parse("content://test/day02.pdf"),
+                originalFileName = "Day02_Variables.pdf",
+                customTitle = "Variables & Data Types",
+                mimeType = "application/pdf",
+                sizeBytes = 240_000L,
+                useDefaultName = false,
+            ),
+        )
+        val uiState = UploadUiState(
+            inputMode = UploadInputMode.FILE,
+            selectedFiles = queued,
+            selectedFileUri = queued.first().uri,
+            selectedFileName = queued.first().originalFileName,
+            selectedFileMimeType = queued.first().mimeType,
+            selectedFileSize = queued.first().sizeBytes,
+            selectedSubject = sampleSubjects().first(),
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                UploadScreen(
+                    uiState = uiState,
+                    viewModel = vm,
+                    availableSubjects = sampleSubjects(),
+                    onDriveAuthorized = {},
+                    onBack = {},
+                    onCompleted = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("queued_file_card_0"),
+            "Queued file card 0",
+            scrollIntoView = true,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("file_default_name_chip_0"),
+            "Default name chip 0",
+            scrollIntoView = true,
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("file_rename_input_1"),
+            "Custom rename input 1",
+            scrollIntoView = true,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("submit_upload_button"),
+            "Multi-file upload button",
+            scrollIntoView = true,
             minTouchTargetDp = 48f,
         )
     }

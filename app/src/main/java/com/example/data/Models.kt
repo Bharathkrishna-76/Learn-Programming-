@@ -204,6 +204,16 @@ data class FolderCardItem(
     val documentCount: Int,
 )
 
+enum class FileClipboardAction {
+    COPY,
+    CUT,
+}
+
+data class FileClipboardItem(
+    val document: StudyDocument,
+    val action: FileClipboardAction,
+)
+
 /**
  * Curated starter subject cards shown immediately on launch so the vertical
  * subject grid looks vibrant and ready even before the first upload.

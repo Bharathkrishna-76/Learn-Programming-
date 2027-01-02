@@ -55,6 +55,9 @@ fun SearchScreen(
     onToggleVisibility: (StudyDocument) -> Unit,
     onDeleteDocument: (StudyDocument) -> Unit,
     modifier: Modifier = Modifier,
+    onCopyDocument: (StudyDocument) -> Unit = {},
+    onCutDocument: (StudyDocument) -> Unit = {},
+    onRequestMove: (StudyDocument) -> Unit = {},
 ) {
     val subjectColorMap = remember(subjects) {
         subjects.associate { it.id to subjectVisualFor(it.colorKey).start }
@@ -187,6 +190,9 @@ fun SearchScreen(
                             showSubjectLabel = true,
                             onOpen = { onOpenDocument(doc) },
                             onEdit = { onEditDocument(doc) },
+                            onCopy = { onCopyDocument(doc) },
+                            onCut = { onCutDocument(doc) },
+                            onMoveTo = { onRequestMove(doc) },
                             onToggleVisibility = { onToggleVisibility(doc) },
                             onDelete = { onDeleteDocument(doc) },
                         )

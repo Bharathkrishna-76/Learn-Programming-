@@ -37,8 +37,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Button
@@ -49,6 +51,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -113,11 +116,13 @@ fun UploadScreen(
     var folderMenuExpanded by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
 
+    val isEditing = uiState.editingDoc != null
+
     val filePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.onFilePicked(context, uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.onFilesPicked(context, uris)
         }
     }
 
@@ -128,28 +133,40 @@ fun UploadScreen(
             extractDriveTokenFromIntent(context, result.data)
                 .onSuccess { token ->
                     onDriveAuthorized()
-                    viewModel.uploadToDriveAndPublish(context, token)
+                    if (isEditing) {
+                        viewModel.saveMetadataEdit(token)
+                    } else {
+                        viewModel.uploadToDriveAndPublish(context, token)
+                    }
                 }
                 .onFailure { e ->
-                    localError = e.localizedMessage ?: "Google Drive access was denied."
+                    if (isEditing) {
+                        viewModel.saveMetadataEdit(null)
+                    } else {
+                        localError = e.localizedMessage ?: "Google Drive access was denied."
+                    }
                 }
         } else {
-            localError = "Google Drive permission is needed to save your upload."
+            if (isEditing) {
+                viewModel.saveMetadataEdit(null)
+            } else {
+                localError = "Google Drive permission is needed to save your upload."
+            }
         }
     }
 
     LaunchedEffect(uiState.completedSuccess) {
         if (uiState.completedSuccess) {
-            val msg = if (uiState.editingDoc != null) {
-                "Updated \"${uiState.title.trim()}\""
-            } else {
-                "Uploaded \"${uiState.title.trim()}\" to Google Drive"
+            val msg = uiState.completedSummary.ifBlank {
+                if (uiState.editingDoc != null) {
+                    "Updated \"${uiState.title.trim()}\""
+                } else {
+                    "Uploaded \"${uiState.title.trim()}\" to Google Drive"
+                }
             }
             onCompleted(msg)
         }
     }
-
-    val isEditing = uiState.editingDoc != null
 
     val fontScale = LocalDensity.current.fontScale
 
@@ -274,6 +291,7 @@ fun UploadScreen(
                     }
 
                     if (uiState.inputMode == UploadInputMode.FILE) {
+                        val pickedCount = uiState.selectedFiles.size
                         Surface(
                             onClick = {
                                 if (!uiState.uploading) {
@@ -281,10 +299,10 @@ fun UploadScreen(
                                 }
                             },
                             shape = RoundedCornerShape(22.dp),
-                            color = if (uiState.selectedFileUri != null) CobaltContainer else MaterialTheme.colorScheme.surface,
+                            color = if (pickedCount > 0) CobaltContainer else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 width = 1.5.dp,
-                                color = if (uiState.selectedFileUri != null) CobaltPrimary else MaterialTheme.colorScheme.outline,
+                                color = if (pickedCount > 0) CobaltPrimary else MaterialTheme.colorScheme.outline,
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -311,33 +329,164 @@ fun UploadScreen(
                                         modifier = Modifier.size(28.dp),
                                     )
                                 }
-                                if (uiState.selectedFileUri == null) {
+                                if (pickedCount == 0) {
                                     Text(
-                                        text = "Tap to choose any file",
+                                        text = "Tap to choose one or multiple files",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
                                     )
                                     Text(
-                                        text = "Up to 50 MB · Stored in \"CampusVault Materials\"",
+                                        text = "Up to 50 MB each · Auto-syncs to Google Drive folders",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center,
                                     )
                                 } else {
                                     Text(
-                                        text = uiState.selectedFileName,
+                                        text = if (pickedCount == 1) {
+                                            uiState.selectedFiles.first().originalFileName
+                                        } else {
+                                            "$pickedCount files selected"
+                                        },
                                         style = MaterialTheme.typography.titleMedium,
                                         maxLines = 2,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
-                                        text = "${formatFileSize(uiState.selectedFileSize)} · Tap to change",
+                                        text = if (pickedCount == 1) {
+                                            "${formatFileSize(uiState.selectedFiles.first().sizeBytes)} · Tap to add more"
+                                        } else {
+                                            val totalSize = uiState.selectedFiles.sumOf { it.sizeBytes }
+                                            "${formatFileSize(totalSize)} total · Tap to add more"
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = CobaltPrimary,
                                         textAlign = TextAlign.Center,
                                     )
+                                }
+                            }
+                        }
+
+                        if (uiState.selectedFiles.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                uiState.selectedFiles.forEachIndexed { index, fileItem ->
+                                    Card(
+                                        shape = RoundedCornerShape(16.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("queued_file_card_$index"),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(CobaltContainer),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Description,
+                                                        contentDescription = null,
+                                                        tint = CobaltPrimary,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = fileItem.originalFileName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        text = formatFileSize(fileItem.sizeBytes),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { viewModel.removeSelectedFile(fileItem.uri) },
+                                                    enabled = !uiState.uploading,
+                                                    modifier = Modifier.testTag("remove_queued_file_$index"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Remove ${fileItem.originalFileName}",
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                FilterChip(
+                                                    selected = fileItem.useDefaultName,
+                                                    onClick = { viewModel.toggleFileUseDefaultName(fileItem.uri, true) },
+                                                    enabled = !uiState.uploading,
+                                                    label = {
+                                                        Text(
+                                                            text = "Default name",
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("file_default_name_chip_$index"),
+                                                )
+                                                FilterChip(
+                                                    selected = !fileItem.useDefaultName,
+                                                    onClick = { viewModel.toggleFileUseDefaultName(fileItem.uri, false) },
+                                                    enabled = !uiState.uploading,
+                                                    label = {
+                                                        Text(
+                                                            text = "Rename",
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("file_rename_chip_$index"),
+                                                )
+                                            }
+
+                                            if (!fileItem.useDefaultName) {
+                                                OutlinedTextField(
+                                                    value = fileItem.customTitle,
+                                                    onValueChange = { viewModel.updateFileTitle(fileItem.uri, it) },
+                                                    label = { Text("Custom file name") },
+                                                    placeholder = { Text(fileItem.defaultTitle) },
+                                                    enabled = !uiState.uploading,
+                                                    singleLine = true,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    colors = OutlinedTextFieldDefaults.colors(
+                                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag("file_rename_input_$index"),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -362,23 +511,28 @@ fun UploadScreen(
                     }
                 }
 
-                // Title
-                OutlinedTextField(
-                    value = uiState.title,
-                    onValueChange = viewModel::updateTitle,
-                    label = { Text("Title") },
-                    placeholder = { Text("e.g., Loops & Functions Guide") },
-                    enabled = !uiState.uploading,
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("upload_title_input"),
-                )
+                // Title (shown for single file, quick note, or edit mode; multi-file uses per-file Rename cards)
+                val showSingleTitleField = isEditing ||
+                    uiState.inputMode == UploadInputMode.QUICK_NOTE ||
+                    uiState.selectedFiles.size <= 1
+                if (showSingleTitleField) {
+                    OutlinedTextField(
+                        value = uiState.title,
+                        onValueChange = viewModel::updateTitle,
+                        label = { Text("Title") },
+                        placeholder = { Text("e.g., Loops & Functions Guide") },
+                        enabled = !uiState.uploading,
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("upload_title_input"),
+                    )
+                }
 
                 // Description (optional)
                 OutlinedTextField(
@@ -819,31 +973,47 @@ fun UploadScreen(
 
                 Spacer(Modifier.height(4.dp))
 
+                val fileUploadCount = uiState.selectedFiles.size
                 Button(
                     onClick = {
                         localError = null
                         viewModel.clearError()
-                        if (isEditing) {
-                            viewModel.saveMetadataEdit()
-                        } else {
-                            val validation = viewModel.validateBeforeUpload()
-                            if (validation != null) {
-                                localError = validation
-                            } else {
+                        val validation = viewModel.validateBeforeUpload()
+                        if (validation != null) {
+                            localError = validation
+                        } else if (isEditing) {
+                            val needsDriveSync = uiState.editingDoc?.driveFileId?.isNotBlank() == true
+                            if (needsDriveSync) {
                                 requestDriveAuthorization(
                                     context = context,
                                     onTokenReady = { token ->
                                         onDriveAuthorized()
-                                        viewModel.uploadToDriveAndPublish(context, token)
+                                        viewModel.saveMetadataEdit(token)
                                     },
                                     onResolutionNeeded = { intentSender ->
                                         driveAuthLauncher.launch(intentSender)
                                     },
-                                    onError = { msg ->
-                                        localError = msg
+                                    onError = {
+                                        viewModel.saveMetadataEdit(null)
                                     },
                                 )
+                            } else {
+                                viewModel.saveMetadataEdit(null)
                             }
+                        } else {
+                            requestDriveAuthorization(
+                                context = context,
+                                onTokenReady = { token ->
+                                    onDriveAuthorized()
+                                    viewModel.uploadToDriveAndPublish(context, token)
+                                },
+                                onResolutionNeeded = { intentSender ->
+                                    driveAuthLauncher.launch(intentSender)
+                                },
+                                onError = { msg ->
+                                    localError = msg
+                                },
+                            )
                         }
                     },
                     enabled = !uiState.uploading,
@@ -856,12 +1026,17 @@ fun UploadScreen(
                 ) {
                     Text(
                         text = when {
-                            uiState.uploading -> "Uploading…"
+                            uiState.uploading -> "Syncing…"
                             isEditing -> "Save changes"
+                            uiState.inputMode == UploadInputMode.FILE && fileUploadCount > 1 ->
+                                "Upload $fileUploadCount files to Google Drive"
                             else -> "Upload to Google Drive"
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 

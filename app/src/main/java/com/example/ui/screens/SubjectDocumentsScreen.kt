@@ -36,15 +36,25 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -66,6 +76,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.FileClipboardAction
+import com.example.data.FileClipboardItem
 import com.example.data.StudyDocument
 import com.example.data.StudyFolder
 import com.example.data.StudySubject
@@ -93,12 +105,22 @@ fun SubjectDocumentsScreen(
     modifier: Modifier = Modifier,
     folders: List<StudyFolder> = emptyList(),
     onCreateFolder: (subjectId: String, name: String, colorKey: String) -> Unit = { _, _, _ -> },
+    clipboardItem: FileClipboardItem? = null,
+    organizingLabel: String? = null,
+    allSubjects: List<StudySubject> = emptyList(),
+    allFolders: List<StudyFolder> = emptyList(),
+    onCopyDocument: (StudyDocument) -> Unit = {},
+    onCutDocument: (StudyDocument) -> Unit = {},
+    onPasteClipboard: (StudySubject, StudyFolder?) -> Unit = { _, _ -> },
+    onClearClipboard: () -> Unit = {},
+    onMoveDocument: (StudyDocument, StudySubject, StudyFolder?) -> Unit = { _, _, _ -> },
 ) {
     var selectedFolder by remember(subject.id) { mutableStateOf<StudyFolder?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var newFolderName by remember { mutableStateOf("") }
     var newFolderColor by remember(subject.id) { mutableStateOf(subject.colorKey) }
+    var docPendingMove by remember { mutableStateOf<StudyDocument?>(null) }
 
     val handleBack = {
         if (selectedFolder != null) {
@@ -269,6 +291,109 @@ fun SubjectDocumentsScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (isAdmin && !organizingLabel.isNullOrBlank()) {
+                Surface(
+                    color = CobaltContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("drive_sync_banner"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = CobaltPrimary,
+                        )
+                        Text(
+                            text = organizingLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CobaltPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            if (isAdmin && clipboardItem != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("clipboard_bar"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (clipboardItem.action == FileClipboardAction.COPY) {
+                                Icons.Rounded.ContentCopy
+                            } else {
+                                Icons.Rounded.ContentCut
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (clipboardItem.action == FileClipboardAction.COPY) "Ready to copy" else "Ready to move",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = clipboardItem.document.title,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Button(
+                            onClick = { onPasteClipboard(subject, activeFolder) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                            enabled = organizingLabel.isNullOrBlank(),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("clipboard_paste_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.size(4.dp))
+                            Text("Paste", maxLines = 1, softWrap = false)
+                        }
+                        IconButton(
+                            onClick = onClearClipboard,
+                            modifier = Modifier.testTag("clipboard_cancel_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Cancel clipboard",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
                         }
                     }
                 }
@@ -454,6 +579,9 @@ fun SubjectDocumentsScreen(
                             isAdmin = isAdmin,
                             onOpen = { onOpenDocument(doc) },
                             onEdit = { onEditDocument(doc) },
+                            onCopy = { onCopyDocument(doc) },
+                            onCut = { onCutDocument(doc) },
+                            onMoveTo = { docPendingMove = doc },
                             onToggleVisibility = { onToggleVisibility(doc) },
                             onDelete = { onDeleteDocument(doc) },
                         )
@@ -582,4 +710,173 @@ fun SubjectDocumentsScreen(
             },
         )
     }
+    val movingDoc = docPendingMove
+    if (movingDoc != null) {
+        MoveDocumentDialog(
+            document = movingDoc,
+            subjects = allSubjects.ifEmpty { listOf(subject) },
+            folders = allFolders.ifEmpty { folders },
+            onDismiss = { docPendingMove = null },
+            onConfirmMove = { destSubject, destFolder ->
+                docPendingMove = null
+                onMoveDocument(movingDoc, destSubject, destFolder)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MoveDocumentDialog(
+    document: StudyDocument,
+    subjects: List<StudySubject>,
+    folders: List<StudyFolder>,
+    onDismiss: () -> Unit,
+    onConfirmMove: (StudySubject, StudyFolder?) -> Unit,
+) {
+    val initialSubject = remember(document.subjectId, subjects) {
+        subjects.firstOrNull { it.id == document.subjectId } ?: subjects.firstOrNull()
+    }
+    var selectedSubject by remember(document.id) { mutableStateOf(initialSubject) }
+    var selectedFolder by remember(document.id) {
+        mutableStateOf(
+            if (document.folderId.isNotBlank()) folders.firstOrNull { it.id == document.folderId } else null
+        )
+    }
+    var subjectMenuExpanded by remember { mutableStateOf(false) }
+    var folderMenuExpanded by remember { mutableStateOf(false) }
+
+    val availableFolders = remember(folders, selectedSubject?.id) {
+        val sid = selectedSubject?.id.orEmpty()
+        folders.filter { it.subjectId == sid }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DriveFileMove,
+                contentDescription = null,
+                tint = CobaltPrimary,
+            )
+        },
+        title = { Text("Move document") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Move \"${document.title}\" to any subject or folder card. Google Drive stays synced automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                ExposedDropdownMenuBox(
+                    expanded = subjectMenuExpanded,
+                    onExpandedChange = { subjectMenuExpanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = selectedSubject?.name.orEmpty(),
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Destination subject") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = subjectMenuExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .testTag("move_subject_dropdown"),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = subjectMenuExpanded,
+                        onDismissRequest = { subjectMenuExpanded = false },
+                    ) {
+                        subjects.forEach { subj ->
+                            DropdownMenuItem(
+                                text = { Text(subj.name) },
+                                onClick = {
+                                    selectedSubject = subj
+                                    if (selectedFolder?.subjectId != subj.id) {
+                                        selectedFolder = null
+                                    }
+                                    subjectMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+
+                ExposedDropdownMenuBox(
+                    expanded = folderMenuExpanded,
+                    onExpandedChange = { folderMenuExpanded = it },
+                ) {
+                    OutlinedTextField(
+                        value = selectedFolder?.name ?: "Top level (No folder card)",
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text("Destination folder") },
+                        trailingIcon = {
+                            ExposedDropdownMenuDefaults.TrailingIcon(expanded = folderMenuExpanded)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                            .testTag("move_folder_dropdown"),
+                    )
+                    ExposedDropdownMenu(
+                        expanded = folderMenuExpanded,
+                        onDismissRequest = { folderMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Top level (No folder card)") },
+                            onClick = {
+                                selectedFolder = null
+                                folderMenuExpanded = false
+                            },
+                        )
+                        availableFolders.forEach { folder ->
+                            DropdownMenuItem(
+                                text = { Text(folder.name) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(subjectVisualFor(folder.colorKey).start)
+                                    )
+                                },
+                                onClick = {
+                                    selectedFolder = folder
+                                    folderMenuExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val dest = selectedSubject ?: return@Button
+                    onConfirmMove(dest, selectedFolder)
+                },
+                enabled = selectedSubject != null,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("confirm_move_document_button"),
+            ) {
+                Text("Move here")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
 }
