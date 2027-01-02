@@ -161,7 +161,11 @@ fun CampusVaultApp() {
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var isVerifiedAdmin by remember { mutableStateOf(false) }
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
-    var apkDownloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
+    var apkDownloadState by remember(updateRepository) {
+        mutableStateOf<ApkDownloadState>(
+            updateRepository.getReadyToInstallUpdate() ?: ApkDownloadState.Idle
+        )
+    }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var dismissedUpdateTag by remember { mutableStateOf<String?>(null) }
     var lastCheckMs by remember { mutableLongStateOf(0L) }
@@ -209,16 +213,6 @@ fun CampusVaultApp() {
         downloadJob = scope.launch {
             updateRepository.downloadApk(url, tagName).collect { state ->
                 apkDownloadState = state
-                if (state is ApkDownloadState.ReadyToInstall) {
-                    UpdateRepository.launchApkInstaller(context, state.apkFile)
-                        .onFailure { err ->
-                            Toast.makeText(
-                                context,
-                                err.localizedMessage ?: "Allow installing updates and tap Install.",
-                                Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                }
             }
         }
     }
@@ -281,6 +275,10 @@ fun CampusVaultApp() {
                                     Toast.LENGTH_LONG,
                                 ).show()
                             }
+                    },
+                    onInstallLater = {
+                        val tag = (apkDownloadState as? ApkDownloadState.ReadyToInstall)?.tagName
+                        if (tag != null) dismissedUpdateTag = tag
                     },
                     onSuppressUpdateDialog = { suppressUpdateDialog = it },
                     onAdminResolved = { admin -> isVerifiedAdmin = admin },
@@ -409,17 +407,40 @@ fun CampusVaultApp() {
                                 .heightIn(min = 48.dp)
                                 .testTag("dialog_download_update_button"),
                         ) {
-                            Text("Download & Install")
+                            Text("Download Update")
                         }
                     }
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { dismissedUpdateTag = availableUpdate.tagName },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = {
+                        dismissedUpdateTag = availableUpdate.tagName
+                        if (dlState is ApkDownloadState.ReadyToInstall) {
+                            Toast.makeText(
+                                context,
+                                "Update saved! Tap Install Now anytime in Profile → App Updates.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(
+                            if (dlState is ApkDownloadState.ReadyToInstall) {
+                                "dialog_install_later_button"
+                            } else {
+                                "dialog_dismiss_update_button"
+                            }
+                        ),
                 ) {
-                    Text(if (dlState is ApkDownloadState.Downloading) "Hide" else "Later")
+                    Text(
+                        when (dlState) {
+                            is ApkDownloadState.Downloading -> "Hide"
+                            is ApkDownloadState.ReadyToInstall -> "Install Later"
+                            else -> "Later"
+                        }
+                    )
                 }
             },
         )
@@ -439,6 +460,7 @@ private fun AuthenticatedShell(
     onCheckForUpdates: () -> Unit,
     onDownloadUpdate: (String) -> Unit,
     onInstallDownloadedApk: (java.io.File) -> Unit,
+    onInstallLater: () -> Unit,
     onSuppressUpdateDialog: (Boolean) -> Unit,
     onAdminResolved: (Boolean) -> Unit,
 ) {
@@ -831,6 +853,14 @@ private fun AuthenticatedShell(
                                     onCheckForUpdates = onCheckForUpdates,
                                     onDownloadUpdate = onDownloadUpdate,
                                     onInstallDownloadedApk = onInstallDownloadedApk,
+                                    onInstallLater = {
+                                        onInstallLater()
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Update saved! Tap Install Now whenever you are ready."
+                                            )
+                                        }
+                                    },
                                     onConnectDrive = {
                                         requestDriveAuthorization(
                                             context = context,

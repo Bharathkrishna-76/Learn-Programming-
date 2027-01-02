@@ -107,6 +107,7 @@ fun ProfileScreen(
     onOpenAdminCustomize: () -> Unit = {},
     apkDownloadState: ApkDownloadState = ApkDownloadState.Idle,
     onInstallDownloadedApk: (File) -> Unit = {},
+    onInstallLater: () -> Unit = {},
     onOpenFeedback: () -> Unit = {},
     openFeedbackCount: Int = 0,
     onOpenFeedbackInbox: () -> Unit = {},
@@ -719,6 +720,19 @@ fun ProfileScreen(
                             )
                         }
                         is ApkDownloadState.ReadyToInstall -> {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = SuccessContainer,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = "CampusVault ${apkDownloadState.tagName} downloaded and ready to install.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SuccessMint,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(12.dp),
+                                )
+                            }
                             Button(
                                 onClick = { onInstallDownloadedApk(apkDownloadState.apkFile) },
                                 shape = RoundedCornerShape(14.dp),
@@ -735,9 +749,23 @@ fun ProfileScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Install Update (${apkDownloadState.tagName})",
+                                    text = "Install Now (${apkDownloadState.tagName})",
                                     maxLines = 2,
                                     textAlign = TextAlign.Center,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onInstallLater,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_install_later_button"),
+                            ) {
+                                Text(
+                                    text = "Install Later",
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -753,7 +781,9 @@ fun ProfileScreen(
                     }
 
                     if (updateState is UpdateCheckState.UpdateAvailable) {
-                        if (apkDownloadState !is ApkDownloadState.Downloading) {
+                        if (apkDownloadState !is ApkDownloadState.Downloading &&
+                            apkDownloadState !is ApkDownloadState.ReadyToInstall
+                        ) {
                             Button(
                                 onClick = { onDownloadUpdate(updateState.release.apkDownloadUrl) },
                                 shape = RoundedCornerShape(14.dp),
@@ -770,11 +800,7 @@ fun ProfileScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (apkDownloadState is ApkDownloadState.ReadyToInstall) {
-                                        "Re-download (${updateState.release.tagName})"
-                                    } else {
-                                        "Download & Install (${updateState.release.tagName})"
-                                    },
+                                    text = "Download Update (${updateState.release.tagName})",
                                     maxLines = 2,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis,

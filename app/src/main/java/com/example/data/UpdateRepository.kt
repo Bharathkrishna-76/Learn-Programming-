@@ -112,8 +112,8 @@ class UpdateRepository(private val context: Context) {
                     val htmlUrl = json.optString("html_url").trim()
                         .ifBlank { "https://github.com/$normalized/releases/latest" }
 
-                    // Prefer a direct .apk release asset download URL, falling back to the release page
-                    var apkUrl = htmlUrl
+                    // Prefer a direct .apk release asset download URL (never redirect to Chrome HTML page)
+                    var apkUrl = ""
                     val assets = json.optJSONArray("assets")
                     if (assets != null) {
                         for (i in 0 until assets.length()) {
@@ -147,9 +147,33 @@ class UpdateRepository(private val context: Context) {
             }
         }
 
+    fun getReadyToInstallUpdate(): ApkDownloadState.ReadyToInstall? {
+        val savedPath = prefs.getString(KEY_DOWNLOADED_APK_PATH, "").orEmpty()
+        val savedTag = prefs.getString(KEY_DOWNLOADED_APK_TAG, "").orEmpty()
+        if (savedPath.isBlank() || savedTag.isBlank()) return null
+        val file = File(savedPath)
+        if (!file.exists() || file.length() <= 0L) {
+            clearDownloadedApkRecord()
+            return null
+        }
+        if (!isVersionNewer(savedTag, BuildConfig.VERSION_NAME)) {
+            file.delete()
+            clearDownloadedApkRecord()
+            return null
+        }
+        return ApkDownloadState.ReadyToInstall(apkFile = file, tagName = savedTag)
+    }
+
+    fun clearDownloadedApkRecord() {
+        prefs.edit()
+            .remove(KEY_DOWNLOADED_APK_PATH)
+            .remove(KEY_DOWNLOADED_APK_TAG)
+            .apply()
+    }
+
     fun downloadApk(url: String, tagName: String): Flow<ApkDownloadState> = flow {
         if (url.isBlank()) {
-            emit(ApkDownloadState.Error("No update download URL available."))
+            emit(ApkDownloadState.Error("Release $tagName does not have a direct APK asset attached yet."))
             return@flow
         }
 
@@ -242,6 +266,10 @@ class UpdateRepository(private val context: Context) {
                     tempFile.copyTo(targetFile, overwrite = true)
                     tempFile.delete()
                 }
+                prefs.edit()
+                    .putString(KEY_DOWNLOADED_APK_PATH, targetFile.absolutePath)
+                    .putString(KEY_DOWNLOADED_APK_TAG, tagName)
+                    .apply()
                 emit(ApkDownloadState.ReadyToInstall(apkFile = targetFile, tagName = tagName))
             }
         } catch (e: CancellationException) {
@@ -257,6 +285,8 @@ class UpdateRepository(private val context: Context) {
     companion object {
         private const val PREFS_NAME = "campusvault_app_prefs"
         private const val KEY_GITHUB_REPO = "github_repo_slug"
+        private const val KEY_DOWNLOADED_APK_PATH = "downloaded_apk_path"
+        private const val KEY_DOWNLOADED_APK_TAG = "downloaded_apk_tag"
 
         fun normalizeRepoSlug(raw: String): String {
             return raw.trim()

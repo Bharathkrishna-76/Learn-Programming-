@@ -1047,6 +1047,56 @@ class ResponsiveUiTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h568dp-mdpi")
+    fun profileScreen_readyToInstall_showsInstallNowAndInstallLater() {
+        val sampleApk = File(context.cacheDir, "updates/sample_v2_4_0.apk").apply {
+            parentFile?.mkdirs()
+            writeText("apk")
+        }
+        val release = AppReleaseInfo(
+            tagName = "v2.4.0",
+            title = "CampusVault v2.4.0",
+            releaseNotes = "In-app update.",
+            apkDownloadUrl = "https://github.com/example/repo/releases/download/v2.4.0/app.apk",
+            htmlUrl = "https://github.com/example/repo/releases/tag/v2.4.0",
+            isNewerThanInstalled = true,
+        )
+        composeRule.setContent {
+            CampusVaultTheme {
+                ProfileScreen(
+                    displayName = "Aarav Sharma",
+                    email = "aarav.sharma@college.edu",
+                    photoUrl = null,
+                    isAdmin = false,
+                    driveConnected = false,
+                    subjectCount = 8,
+                    documentCount = 12,
+                    currentVersion = "2.3.1",
+                    configuredGithubRepo = "Bharathkrishna/Learn-Programming-",
+                    updateState = UpdateCheckState.UpdateAvailable(release),
+                    apkDownloadState = ApkDownloadState.ReadyToInstall(sampleApk, "v2.4.0"),
+                    onCheckForUpdates = {},
+                    onDownloadUpdate = {},
+                    onConnectDrive = {},
+                    onSignOut = {},
+                )
+            }
+        }
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("profile_install_apk_button"),
+            "Install Now button",
+            lazyScrollTag = "profile_install_apk_button",
+            minTouchTargetDp = 48f,
+        )
+        assertWithinRootAndVisible(
+            composeRule.onNodeWithTag("profile_install_later_button"),
+            "Install Later button",
+            lazyScrollTag = "profile_install_later_button",
+            minTouchTargetDp = 48f,
+        )
+    }
+
+    @Test
     @Config(sdk = [36])
     fun mainActivity_enablesFlagSecureToDisableScreenshots() {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
